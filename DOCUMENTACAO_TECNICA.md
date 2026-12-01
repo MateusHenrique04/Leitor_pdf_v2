@@ -1,4 +1,4 @@
-# Documentação Técnica — Lector
+# Documentação Técnica — Ler Comigo
 
 > Este documento complementa o [`README.md`](README.md) (visão geral e uso) e o
 > [`ADICIONAR_FUNCIONALIDADE.md`](ADICIONAR_FUNCIONALIDADE.md) (guia rápido de
@@ -31,22 +31,28 @@
 
 ## 1. Visão geral
 
-**Lector** é um leitor de PDF desktop (Windows/Linux/Mac) que lê o texto em
-voz alta com destaque sincronizado, tem dicionário interativo por clique de
-palavra, sistema de grifos persistentes, biblioteca com progresso de leitura
-e modo foco. É uma aplicação **Python + Tkinter/CustomTkinter monolítica de
+**Ler Comigo** é um leitor de PDF desktop (Windows/Linux/Mac) que lê o texto
+em voz alta com destaque sincronizado, tem dicionário interativo por clique
+de palavra, sistema de grifos persistentes, biblioteca com progresso de
+leitura e modo foco. É uma aplicação **Python + PySide6 (Qt) monolítica de
 processo único** — sem backend, sem banco de dados, sem instalação além do
 Python: todo o estado é gravado em arquivos JSON ao lado do executável.
 
-Tamanho do código-fonte (sem testes): **≈ 4.000 linhas** distribuídas em
-`core/` (lógica pura, ~760 linhas), `data/` (persistência, ~310 linhas) e
-`ui/` (interface, ~2.960 linhas, via mixins).
+> A interface foi originalmente escrita em CustomTkinter e reimplementada em
+> Qt. O que mudou foi a camada `ui/`: `core/` e `data/` atravessaram a
+> migração praticamente intactos, que é o resultado esperado da regra de
+> dependência da seção 3.
+
+Tamanho do código-fonte (sem testes): **≈ 6.200 linhas** distribuídas em
+`core/` (lógica pura, ~1.575 linhas), `data/` (persistência, ~350 linhas),
+`ui/` (interface, ~4.080 linhas) e a raiz (`main.py` + `config.py`, ~230
+linhas).
 
 ## 2. Stack e dependências
 
 | Camada | Biblioteca | Uso |
 |---|---|---|
-| UI | `customtkinter` + `tkinter` | Janela, widgets, canvas |
+| UI | `PySide6` (Qt 6) | Janela, widgets, cena gráfica da página, sinais entre threads |
 | Renderização PDF | `pymupdf` (fitz) | Abrir PDF, rasterizar página, extrair texto/palavras/TOC, busca de texto |
 | Imagem | `pillow` (PIL) | Composição de grifos sobre a página, redimensionamento, cache |
 | TTS | `edge-tts` | Síntese de voz via serviço da Microsoft (streaming + word-boundaries) |
@@ -57,8 +63,8 @@ Tamanho do código-fonte (sem testes): **≈ 4.000 linhas** distribuídas em
 | Dev | `pytest`, `ruff` | Testes e lint |
 
 Todas fixadas com piso mínimo de versão em `requirements.txt` — comentário no
-próprio arquivo explica por que (customtkinter/pymupdf/edge-tts quebram API
-entre minor versions).
+próprio arquivo explica por que (PySide6/pymupdf/edge-tts quebram API entre
+minor versions).
 
 ## 3. Arquitetura em camadas
 
@@ -67,16 +73,17 @@ automatizado como import-linter):
 
 ```
 ui/    → pode importar core/ e data/
-core/  → não importa ui/ nem data/ (lógica pura, testável sem Tk)
+core/  → não importa ui/ nem data/ (lógica pura, testável sem abrir janela)
 data/  → não importa ui/ nem core/ (só config.py)
 config.py → não importa nada do projeto (raiz da árvore de dependências)
 ```
 
 ```
 ┌─────────────────────────────────────────────────────────┐
-│  ui/  (CustomTkinter — orquestra, nunca guarda regra)     │
-│  app.py + 8 mixins (Sidebar, Viewer, Controls,             │
-│  RightPanel, Highlights, DictPopup, Toc, Focus)            │
+│  ui/  (PySide6/Qt — orquestra, nunca guarda regra)        │
+│  app.py = QMainWindow + 6 mixins de comportamento          │
+│  + widgets por região (PageView, Sidebar, TopBar,          │
+│    TransportBar, RightPanel, SearchBar)                    │
 └───────────────┬─────────────────────────┬─────────────────┘
                  │                         │
                  ▼                         ▼
@@ -97,18 +104,22 @@ config.py → não importa nada do projeto (raiz da árvore de dependências)
                                └─────────────────────────────┘
 ```
 
-**Por que essa separação importa na prática**: `core/pdf_renderer.py` e
-`core/dictionary.py` são os únicos módulos com testes automatizados
-(`tests/`) justamente porque não dependem de Tk — dá para instanciar
-`PDFRenderer` e chamar `dic.lookup()` num teste puro. Qualquer lógica que
-acabar vazando para dentro de um mixin de `ui/` fica, na prática,
-impossível de testar sem montar uma janela Tkinter real.
+**Por que essa separação importa na prática**: os 12 arquivos de `tests/`
+cobrem `core/` e `data/` justamente porque nenhum deles depende da camada
+gráfica — dá para instanciar `PDFRenderer`, chamar `dic.lookup()` ou
+exercitar `build_chunks` num teste puro, sem `QApplication`. Qualquer lógica
+que acabar vazando para dentro de `ui/` fica, na prática, impossível de
+testar sem montar uma janela real.
+
+A migração de CustomTkinter para Qt é a evidência mais direta do valor dessa
+regra: a camada `ui/` foi reescrita inteira e os testes de `core/` e `data/`
+continuaram passando sem alteração.
 
 ## 4. Estrutura de diretórios
 
 ```
 Leitor_pdf_v2/
-├── main.py                    # ponto de entrada — só App().mainloop()
+├── main.py                    # ponto de entrada — QApplication + App()
 ├── config.py                  # cores (C), fontes (FONTS), vozes (VOICES),
 │                               # velocidades (SPEEDS), paths, DPI — única
 │                               # fonte de verdade para toda a UI
@@ -123,22 +134,33 @@ Leitor_pdf_v2/
 │   ├── history.py             # histórico de sessões de leitura
 │   ├── highlights.py          # grifos manuais/automáticos por livro/página
 │   └── prefs.py                # voz/velocidade/volume/zoom/autoscroll/cor
-├── ui/                         # interface — App = composição de mixins
-│   ├── app.py                  # App(*Mixins, ctk.CTk): init, build, atalhos,
-│   │                            # cronômetro, salvamento de sessão, _quit
-│   ├── sidebar.py               # SidebarMixin: biblioteca, abrir/carregar PDF
-│   ├── viewer.py                 # ViewerMixin: canvas, zoom/pan, busca de texto
-│   ├── controls.py               # ControlsMixin: transporte, loop de leitura TTS
-│   ├── right_panel.py             # RightPanelMixin: voz/velocidade/volume/grifos
-│   ├── highlights_mixin.py        # HighlightsMixin: seleção manual, auto-highlight
+├── ui/                         # interface — widgets por região + mixins
+│   ├── app.py                  # App(*Mixins, QMainWindow): init, _build,
+│   │                            # sinais, atalhos, sessão, closeEvent
+│   │   ── widgets (uma região da tela cada) ──
+│   ├── page_view.py             # PageView(QGraphicsView): página, zoom/pan,
+│   │                             # camadas de destaque, cena em pontos PDF
+│   ├── sidebar.py                # Sidebar: biblioteca, abas Lendo/Lidos
+│   ├── topbar.py                  # TopBar: título, zoom, página, modo leitura
+│   ├── transport.py                # TransportBar: play/pause, barra de tempo
+│   ├── right_panel.py               # RightPanel: voz/velocidade/volume/grifos
+│   ├── collapsible.py                # SideDock/EdgeHandle: recolher as laterais
+│   ├── search.py                      # SearchBar + SearchMixin: busca no livro
+│   │   ── mixins (um comportamento cada) ──
+│   ├── reading.py                # ReadingMixin: loop de leitura TTS (asyncio)
+│   ├── highlights_mixin.py        # HighlightsMixin: seleção manual, efêmeros
 │   ├── dict_popup.py               # DictPopupMixin: clique em palavra → popup
 │   ├── toc_window.py                # TocMixin: janela de sumário
-│   ├── focus_dialog.py               # FocusMixin: diálogo e countdown do modo foco
-│   └── widgets.py                     # flat_button() — botão Frame+Label reutilizável
-├── tests/                       # pytest — cobre core/pdf_renderer, core/dictionary,
-│                                 # data/_jsonio (ui/ não tem testes automatizados)
+│   ├── focus_dialog.py               # FocusMixin: diálogo e countdown do foco
+│   │   ── apoio ──
+│   ├── theme.py                   # paleta, fonte e QSS da aplicação
+│   ├── icons.py                    # ícones desenhados em código (sem assets)
+│   └── widgets.py                   # ClickSlider, ElidedLabel, MenuButton,
+│                                     # CollapsibleSection
+├── tests/                       # pytest — 12 arquivos cobrindo core/ e data/
+│                                 # (ui/ não tem testes automatizados)
 ├── .github/workflows/ci.yml     # ruff check + pytest em cada push/PR
-├── main.spec                     # receita do PyInstaller (dist/main.exe)
+├── main.spec                     # receita do PyInstaller (dist/LerComigo.exe)
 ├── library.json, history.json,   # ESTADO DO USUÁRIO — nunca versionado
 │ highlights.json, prefs.json,    # (.gitignore), gerado em runtime ao lado
 │ .window_geometry                # do executável/script
@@ -149,33 +171,37 @@ Leitor_pdf_v2/
 
 ## 5. Ciclo de vida da aplicação
 
-1. `main.py` instancia `ui.app.App()` e chama `.mainloop()` — é o único
-   código fora de `ui/`/`core/`/`data/`/`config.py`.
+1. `main.py` cria o `QApplication`, aplica paleta/fonte/QSS de `ui/theme.py`,
+   instancia `ui.app.App()` e entra em `app.exec()` — é o único código fora
+   de `ui/`/`core/`/`data/`/`config.py`.
 2. `App.__init__`:
-   - Restaura geometria da janela salva em `.window_geometry`.
+   - Restaura a geometria salva em `.window_geometry`. O arquivo da versão
+     Tk guardava `"LxA+X+Y"`; o atual guarda `"qt:<hex>"` de
+     `saveGeometry()`. Formato antigo é ignorado, caindo no tamanho padrão
+     (1300x820) em vez de falhar.
    - Carrega preferências (`data/prefs.py`) — voz, velocidade, volume, zoom,
-     auto-scroll, cor de grifo — com fallback para os padrões de `config.py`
-     quando ausentes ou inválidas.
+     auto-scroll, modo de ajuste, seções do painel, cor de grifo — cada uma
+     validada contra `config.py` antes de ser aceita.
    - Inicializa estado em memória (página atual, chunk atual, locks,
      flags de modo foco/seleção de grifo).
    - Cria o `Player` (inicializa `pygame.mixer`).
-   - Chama `_build()` (monta sidebar + área central + painel direito, cada
-     um delegado a um mixin), `_bind_keys()` (atalhos globais) e registra
-     `_quit` no `WM_DELETE_WINDOW`.
-   - Chama `_refresh_lib()` (popula a lista de livros) e `_tick_timer()`
-     (inicia o cronômetro de sessão, que se re-agenda via `self.after(1000, ...)`).
+   - Chama `_build()` (instancia os widgets de cada região e os posiciona),
+     `_connect()` (liga sinais dos widgets e os `sig_*` das threads de fundo
+     aos slots da janela) e `_setup_shortcuts()` (atalhos globais).
+   - Popula a biblioteca e inicia o cronômetro de sessão (`QTimer`).
 3. Usuário abre um PDF (botão "Abrir PDF", `Ctrl+O`, ou clique num livro da
-   biblioteca) → `SidebarMixin._load_book` → thread de background abre o
-   `PDFRenderer` → volta para a UI thread via `self.after(0, ...)` →
+   biblioteca) → `App._load_book` → thread de background abre o
+   `PDFRenderer` → volta para a thread da UI pelo sinal `sig_book_opened` →
    `_on_book_opened` dispara `_show_page()` e inicia o `_read_loop` (asyncio
    rodando em outra thread).
-4. Ao fechar a janela, `App._quit()`:
-   - Se o modo foco está ativo, pede confirmação antes de sair.
-   - Marca `self._alive = False` (evita que callbacks `self.after(...)`
-     agendados por threads em background toquem em widgets já destruídos).
-   - Sinaliza `self._stop` (para o loop de leitura), salva posição/sessão,
-     força flush dos grifos, encerra `pygame`, fecha o `PDFRenderer`, limpa
-     `.tmp_audio/`, salva a geometria da janela e sai (`sys.exit()`).
+4. Ao fechar a janela, `App.closeEvent()`:
+   - Se o modo foco está ativo, pede confirmação antes de sair; se o usuário
+     desistir, `event.ignore()` cancela o fechamento.
+   - Marca `self._alive = False` (toda thread de fundo checa essa flag antes
+     de emitir qualquer sinal).
+   - Invalida a geração do loop de leitura, salva posição/sessão, força
+     flush dos grifos, encerra o `pygame`, fecha o `PDFRenderer`, limpa
+     `.tmp_audio/`, grava a geometria e aceita o evento.
 
 ## 6. Camada `core/` — lógica de negócio
 
@@ -366,38 +392,60 @@ crash.
 modo que adicionar uma nova preferência no futuro não quebra arquivos
 antigos (chaves ausentes caem no default).
 
-## 8. Camada `ui/` — interface (mixins)
+## 8. Camada `ui/` — interface (widgets + mixins)
 
-`App` não implementa a UI diretamente: ela **herda de 8 mixins**, cada um
-responsável por uma área da tela ou uma funcionalidade transversal:
+A camada combina **duas formas de composição**, e a distinção é a chave
+para achar onde mexer:
+
+- **Regiões da tela são widgets Qt**, instanciados por `App._build()` e
+  ligados por sinais em `App._connect()`. São classes comuns, com estado
+  próprio, que conversam com a janela por sinais — não conhecem `App`.
+- **Comportamentos transversais são mixins** de `App`. Cada mixin assume que
+  `self` tem os atributos que `App.__init__` inicializa (ex.:
+  `self.renderer`, `self.view`, `self.player`), então **não são reutilizáveis
+  fora de `App`** — são partições de uma única classe, não componentes
+  independentes.
 
 ```python
-class App(SidebarMixin, ViewerMixin, ControlsMixin, RightPanelMixin,
-          HighlightsMixin, DictPopupMixin, TocMixin, FocusMixin, ctk.CTk):
+class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
+          TocMixin, FocusMixin, QMainWindow):
 ```
 
-Essa reorganização (documentada em
-[`docs/historico/implementation_plan.md`](docs/historico/implementation_plan.md))
-separou o antigo `app.py` monolítico de 2.271 linhas sem alterar
-comportamento — cada mixin assume que `self` tem os atributos que `App.__init__`
-inicializa (ex.: `self.renderer`, `self._zoom`, `self.player`), então os
-mixins **não são reutilizáveis fora de `App`** — são partições de uma única
-classe, não componentes independentes.
+Na versão em CustomTkinter, as regiões da tela também eram mixins
+(`SidebarMixin`, `ViewerMixin`, `ControlsMixin`, `RightPanelMixin`). Virar
+widgets foi o que permitiu testar o layout de cada região isoladamente e
+eliminou o acoplamento em que qualquer mixin podia tocar em qualquer widget
+de qualquer outro.
+
+**Widgets (uma região da tela cada)**
+
+| Widget | Arquivo | Responsabilidade |
+|---|---|---|
+| `PageView(QGraphicsView)` | `page_view.py` | A página como cena gráfica em pontos PDF: zoom, pan, ajuste por largura, camadas de destaque, render em thread |
+| `Sidebar` | `sidebar.py` | Lista de livros (abas "Lendo"/"Lidos"), progresso por título, remover da biblioteca |
+| `TopBar` | `topbar.py` | Título do livro, zoom, modo de ajuste, página corrente, alternar modo leitura |
+| `TransportBar` | `transport.py` | Play/pause, página/trecho anterior e seguinte, barra de tempo, status, cronômetro |
+| `RightPanel` | `right_panel.py` | Voz, velocidade, volume, cor de grifo, ações do livro, modo foco — em seções recolhíveis |
+| `SideDock` / `EdgeHandle` | `collapsible.py` | Recolher e revelar as colunas laterais, com a aba na borda |
+| `SearchBar` | `search.py` | Campo de busca e navegação entre ocorrências |
+
+**Mixins (um comportamento cada)**
 
 | Mixin | Arquivo | Responsabilidade |
 |---|---|---|
-| `SidebarMixin` | `sidebar.py` | Lista de livros (abas "Lendo"/"Lidos"), abrir arquivo, carregar PDF em background, marcar como lido |
-| `ViewerMixin` | `viewer.py` | Canvas da página, topbar, zoom/pan, conversão de coordenadas canvas↔PDF, busca de texto no documento inteiro |
-| `ControlsMixin` | `controls.py` | Barra de transporte (play/pause/prev/next), **loop assíncrono de leitura TTS**, auto-scroll |
-| `RightPanelMixin` | `right_panel.py` | Construção do painel direito: voz, velocidade, volume, cor de grifo, marcar lido, modo foco, sumário |
-| `HighlightsMixin` | `highlights_mixin.py` | Seleção manual de grifo (drag no canvas), remoção (clique direito), cálculo de bboxes palavra-por-palavra, exportação para Markdown |
-| `DictPopupMixin` | `dict_popup.py` | Clique em palavra → popup de definição (rolável, auto-posicionado) |
-| `TocMixin` | `toc_window.py` | Janela popup do sumário, navegação por clique |
+| `ReadingMixin` | `reading.py` | **Loop assíncrono de leitura TTS**, destaque por palavra, auto-scroll, barra de tempo |
+| `HighlightsMixin` | `highlights_mixin.py` | Seleção manual de grifo, remoção, bboxes palavra-a-palavra, exportação para Markdown |
+| `SearchMixin` | `search.py` | Busca no documento inteiro, em thread, e camada de resultados |
+| `DictPopupMixin` | `dict_popup.py` | Clique em palavra → popup de definição |
+| `TocMixin` | `toc_window.py` | Janela do sumário, navegação por clique |
 | `FocusMixin` | `focus_dialog.py` | Diálogo de configuração e countdown do modo foco |
 
-`ui/widgets.py` fornece `flat_button()` — um "botão" `tk.Frame`+`tk.Label`
-com hover, usado em praticamente todos os mixins para evitar duplicar a
-mesma lógica de bind de `<Button-1>`/`<Enter>`/`<Leave>`.
+**Apoio.** `ui/theme.py` concentra paleta, fonte e a folha QSS da aplicação —
+nenhum widget define cor própria. `ui/icons.py` desenha os ícones em código,
+para o executável não depender de arquivos de imagem. `ui/widgets.py` reúne
+os componentes reaproveitados: `ClickSlider` (slider que salta para o ponto
+clicado em vez de andar um passo), `ElidedLabel`, `MenuButton` e
+`CollapsibleSection`.
 
 ## 9. Fluxos-chave em detalhe
 
@@ -405,30 +453,35 @@ mesma lógica de bind de `<Button-1>`/`<Enter>`/`<Leave>`.
 
 ```
 usuário clica em "Abrir PDF" / livro da biblioteca
-  → SidebarMixin._load_book(path)
+  → App._load_book(path)
       · cancela leitura em andamento (_stop_read_loop(), player.stop())
-      · fecha renderer anterior; limpa canvas; mostra "Abrindo…"
-      · dispara threading.Thread(_open_book_bg, args=(path,))
+      · fecha renderer anterior; limpa a cena; mostra "Abrindo…"
+      · incrementa _open_token  ← identifica ESTA tentativa de abertura
+      · dispara threading.Thread(_open_book_bg, args=(path, token))
   → [thread background] _open_book_bg
       · PDFRenderer(path)  ← pode ser lento (varredura de cabeçalho/rodapé)
-      · self.after(0, lambda: self._on_book_opened(...))   # volta p/ UI thread
-  → [UI thread] _on_book_opened
+      · sig_book_opened.emit(path, renderer, token)   # ou sig_book_failed
+  → [thread da UI] _on_book_opened
+      · se token != self._open_token: fecha o renderer e desiste
+        (o usuário já escolheu outro livro nesse meio tempo)
       · restaura last_page/last_chunk_idx de library.json
       · _show_page(current_page)
       · _start_read_loop()    # nova geração + nova thread p/ o loop de leitura
 ```
 
-Ponto crítico documentado no próprio código: a exceção `e` de um
-`except PDFOpenError as e` é apagada pelo Python ao sair do bloco `except`,
-então a mensagem precisa ser copiada para uma variável local (`msg = str(e)`)
-**antes** de ser capturada pela lambda que roda depois, via `self.after`,
-fora do escopo do `except` — senão vira `NameError` em runtime.
+Uma armadilha que a versão anterior tinha aqui desapareceu com os sinais. A
+exceção `e` de um `except PDFOpenError as e` é apagada pelo Python ao sair
+do bloco `except`; quando o retorno à UI era uma lambda agendada para rodar
+depois, capturar `e` virava `NameError` em runtime, e a mensagem precisava
+ser copiada para uma variável local antes. Com `sig_book_failed.emit(path,
+str(e), token)`, a string é avaliada na hora da emissão e viaja como valor —
+não há captura tardia para dar errado.
 
-### 9.2 Loop de leitura (`ControlsMixin._read_loop`, assíncrono)
+### 9.2 Loop de leitura (`ReadingMixin._read_loop`, assíncrono)
 
-Roda em `asyncio.run(...)` dentro de uma thread dedicada (thread ≠ UI thread;
-comunicação com Tk sempre via `self.after(0, ...)`). Pseudocódigo do fluxo
-por página:
+Roda em `asyncio.run(...)` dentro de uma thread dedicada (thread ≠ thread da
+UI; a comunicação com a interface é sempre por sinal Qt, nunca tocando em
+widget). Pseudocódigo do fluxo por página:
 
 1. Extrai o texto da página (`renderer.text_for_page`, que devolve **um
    parágrafo por linha** — ver [§9.2.1](#921-o-que-define-a-fluidez-da-leitura))
@@ -619,29 +672,41 @@ mesma palavra aparece mais de uma vez.
 
 ### 9.4 Zoom, pan e mapeamento de coordenadas
 
-A página é renderizada uma vez por `PDF_RENDER_DPI` (100 DPI) e cacheada como
-`PIL.Image`; zoom/pan são aplicados **apenas na composição final**
-(`_draw_image`), nunca re-rasterizando o PDF — troca de zoom é instantânea.
+`PageView` é um `QGraphicsView` cuja **cena tem o ponto PDF como unidade**.
+Essa escolha é o que simplifica tudo o mais: grifos, palavras e retângulos
+de busca já vêm do `core/` em pontos PDF e entram na cena sem conversão
+nenhuma. Zoom, ajuste por largura e HiDPI viram uma única escala na
+transformação da view.
 
-- `base_scale = min(canvas_w/img_w, canvas_h/img_h)` — escala que encaixa a
-  página inteira no canvas (zoom 100% "lógico").
-- `scale = base_scale * self._zoom` — zoom do usuário (1.0 a 5.0) multiplica
-  essa base.
-- Grifos (armazenados em pontos PDF) são desenhados na imagem original
-  **antes** do resize/crop, via `zoom_pdf = PDF_RENDER_DPI / 72.0` — depois
-  seguem o mesmo `scale` de tudo o mais.
-- **Ancoragem no topo ao trocar de página** (`_pan_pending_top`): com zoom
-  padrão >100%, centralizar verticalmente cortaria o topo da página (onde o
-  texto normalmente começa) até o autoscroll alcançar o texto — por isso a
-  primeira renderização de uma página nova força `pan_y` para o topo.
-- `_canvas_to_pdf_coords(cx, cy)` faz o caminho inverso — usado tanto para
-  clique de dicionário quanto para seleção manual de grifo — aplicando a
-  mesma fórmula de escala/pan em ordem reversa e dividindo por
-  `PDF_RENDER_DPI/72` para converter pixels renderizados em pontos PDF.
-- Roda do mouse: `Ctrl`+roda sempre dá zoom; roda sozinha faz pan vertical
-  quando há zoom ativo, ou passa de página quando a imagem está no tamanho
-  de ajuste (100%) — distinção feita via máscara de bit do estado do evento
-  Tkinter (`_CONTROL_MASK = 0x0004`).
+- `_apply_scale()` calcula `fit` a partir do viewport: `vw/sw` no modo
+  "largura" (o padrão) ou `min(vw/sw, vh/sh)` no modo "página", onde `sw`/`sh`
+  incluem a margem `PAGE_MARGIN_PT` ao redor da folha. O zoom do usuário
+  (1.0 a 5.0) multiplica esse valor, e o resultado vai para
+  `setTransform(QTransform.fromScale(...))`.
+- **A imagem é renderizada na resolução que a tela precisa**, não num DPI
+  fixo: `renderer.render_raw(n, scale)` rasteriza exatamente a `zoom × DPI`
+  corrente. É por isso que o texto fica nítido em qualquer ampliação, em vez
+  de uma imagem de 100 DPI esticada. Essa é a diferença em relação à versão
+  anterior, em que a página saía borrada em livros de formato pequeno — uma
+  folha de 252x331 pt rendia poucos pixels e era ampliada para preencher a
+  janela.
+- O render roda **em thread** e a imagem nova substitui a anterior quando
+  fica pronta. Enquanto isso a imagem antiga continua na tela, apenas um
+  pouco mais suave — nunca aparece um quadro em branco.
+- `MAX_RENDER_PIXELS` (24 MP) limita a rasterização no zoom máximo; acima
+  disso a imagem volta a ser ampliada, já em resolução alta o bastante para
+  a diferença não aparecer. O teto é em **pixels**, não em DPI, porque é
+  pixel que ocupa RAM e o mesmo DPI rende tamanhos bem diferentes conforme o
+  formato do livro.
+- Pan e rolagem são as barras de rolagem do próprio Qt — não há código
+  Python no caminho.
+- Roda do mouse: `Ctrl`+roda dá zoom; roda sozinha rola a página, ou passa
+  de página quando não há o que rolar. A distinção usa
+  `Qt.KeyboardModifier.ControlModifier`, não mais máscara de bit crua.
+- O caminho inverso (pixel da tela → ponto PDF), usado pelo clique de
+  dicionário e pela seleção manual de grifo, é `mapToScene()` do próprio Qt:
+  como a cena já está em pontos PDF, não há fórmula de escala para manter
+  sincronizada em dois lugares.
 
 ### 9.5 Grifos manuais vs. automáticos
 
@@ -672,23 +737,31 @@ do clique (ajustando se sairia da tela) e fechado por clique fora
 
 ### 9.7 Modo Foco
 
-Bloqueia trocar de livro (`_load_book`) e fechar o app (`_quit`) enquanto
-`self._focus_active` é `True`. `FocusMixin._focus_start(minutes)` grava
-`_focus_end_ts = time.time() + minutes*60` e inicia um `self.after(1000, ...)`
-recursivo (`_focus_tick`) que atualiza o label de contagem regressiva até
-zerar (`_focus_end_naturally`) ou ser cancelado manualmente
-(`_focus_cancel`, com confirmação).
+Bloqueia trocar de livro (`_load_book`) e fechar o app (`closeEvent`)
+enquanto `self._focus_active` é `True`. `FocusMixin._focus_start(minutes)`
+grava `_focus_end_ts = time.time() + minutes*60` e liga um `QTimer` de 1 s
+(`_focus_timer`) cujo `timeout` chama `_focus_tick`, que atualiza o label de
+contagem regressiva até zerar (`_focus_end_naturally`) ou ser cancelado
+manualmente (`_focus_cancel`, com confirmação). O tique para sozinho se a
+janela estiver encerrando (`self._alive`) ou o modo já tiver saído.
 
 ## 10. Concorrência
 
-O projeto usa três mecanismos concorrentes coexistindo sobre uma única UI
-thread do Tkinter:
+O projeto usa três mecanismos concorrentes coexistindo sobre uma única thread
+de interface:
 
 | Mecanismo | Onde | Por quê |
 |---|---|---|
 | `threading.Thread(daemon=True)` | Abertura de PDF, renderização de página, prefetch, busca de dicionário, busca de texto em todas as páginas | Operações de I/O bloqueante (disco, rede) que não podem travar a UI |
 | `asyncio` dentro de uma thread dedicada | `_read_loop` (`asyncio.run(...)` numa thread própria) | `edge-tts` é uma API assíncrona nativa; permite pré-gerar o próximo áudio (`asyncio.create_task`) enquanto o atual toca |
-| `self.after(0, callback)` | Toda vez que uma thread de background precisa tocar em um widget Tkinter | Tkinter não é thread-safe — `after(0, ...)` reagenda o callback para rodar na UI thread |
+| **Sinais Qt** (`sig_*` em `App`) | Toda vez que uma thread de fundo precisa chegar à interface | Widgets Qt pertencem à thread da UI. A thread de fundo só emite o sinal; o laço de eventos entrega o slot já na thread certa, por conexão enfileirada |
+
+Os sinais declarados em `App` são a **única** porta de entrada das threads
+para a interface: `sig_show_page`, `sig_follow`, `sig_status`,
+`sig_book_opened`, `sig_book_failed`, `sig_dict`, `sig_lib_changed` e
+`sig_search_done`. Na versão em CustomTkinter esse papel era de
+`self.after(0, callback)`; a troca eliminou a classe de bug em que um
+callback agendado rodava depois de o widget já ter sido destruído.
 
 Guardas explícitos contra corrida (resultado da auditoria de concorrência):
 
@@ -699,7 +772,7 @@ Guardas explícitos contra corrida (resultado da auditoria de concorrência):
   janela de corrida: se a thread antiga estivesse bloqueada num `await` de
   rede do TTS no momento do `clear()`, ela nunca via o `set()` e voltava a
   tocar junto com a nova (vozes sobrepostas). Testado isoladamente em
-  `tests/test_generation.py`, sem depender de Tk.
+  `tests/test_generation.py`, sem depender da camada gráfica.
 - **`core.pdf_renderer.PDFRenderer._lock`** (`threading.RLock`) — PyMuPDF não
   é thread-safe, mas o renderer é acessado pela UI, pelo prefetch, pela
   busca em todas as páginas e pelo loop de leitura ao mesmo tempo. Protege
@@ -709,27 +782,26 @@ Guardas explícitos contra corrida (resultado da auditoria de concorrência):
   uma thread por clique de palavra; protegido por `threading.Lock` e
   limitado a 500 entradas (política LRU) para não crescer sem limite numa
   sessão longa.
-- **`self._render_and_draw` com o par `(n, renderer)`** — ao virar páginas
-  rápido, uma renderização lenta podia terminar depois e desenhar a imagem
-  errada por cima da página atual. O número da página e o renderer vigentes
-  no momento do pedido viajam com a chamada; `_draw_image_if_current` confere
-  os dois já na UI thread, exatamente antes de desenhar.
+- **Descarte de página obsoleta** — ao virar páginas rápido, uma renderização
+  lenta podia terminar depois e desenhar a imagem errada por cima da página
+  atual. `_show_page(n)` roda na thread da UI e começa conferindo
+  `n != self.current_page`, devolvendo sem desenhar se a leitura já passou
+  adiante. A abertura de livro usa a mesma ideia com `_open_token`: um
+  documento que termina de abrir depois de o usuário ter escolhido outro é
+  fechado em vez de exibido.
 - `self._state_lock` (`threading.Lock`) protege `current_chunk_idx`, lido
   tanto pela UI (para salvar posição) quanto escrito pelo `_read_loop`.
-- `self._alive` (bool) é setado para `False` em `_quit()` **antes** de
-  qualquer outra coisa — todo callback agendado via `self.after` que roda em
-  background checa `self._alive` antes de tocar em widgets, evitando
-  `TclError` de "widget já destruído" quando o app fecha com threads ainda
-  em voo.
+- `self._alive` (bool) é setado para `False` em `closeEvent()` **antes** de
+  qualquer outra coisa — toda thread de fundo checa essa flag antes de
+  emitir um sinal, para que nada chegue à interface durante o encerramento.
 - `data.highlights`: grifos são identificados por `id` (uuid4), não pelo
   índice na lista — apagar pelo índice dependia da ordem da lista continuar
   igual entre desenhar e apagar.
 
 `_highlight_ephemeral` e `_precompute_word_bboxes` são chamadas direto da
-thread de background do `_read_loop` — revisado e confirmado que nenhuma das
-duas toca em widget Tk diretamente: só calculam dados ou escrevem numa lista
-Python simples (`_ephemeral_highlights`) e agendam o redesenho real via
-`self.after(0, ...)`.
+thread de background do `_read_loop` — nenhuma das duas toca em widget: só
+calculam dados ou escrevem numa lista Python simples
+(`_ephemeral_highlights`) e avisam a interface emitindo `sig_follow`.
 
 ## 11. Configuração (`config.py`)
 
@@ -741,8 +813,15 @@ pela UI:
 - `VOICES` — nome de exibição → voz `edge-tts` (`pt-BR-AntonioNeural`, etc.).
 - `SPEEDS` — label → percentual relativo (`-50` a `+100`).
 - `HIGHLIGHT_COLORS` — cores disponíveis para grifo manual.
-- `PDF_RENDER_DPI` — resolução de rasterização (100; subir aumenta
-  qualidade e custo de memória/CPU).
+- `PDF_RENDER_DPI` — DPI de referência da rasterização (100). A página é
+  renderizada na escala que a tela pede (ver §9.4); este valor é o ponto de
+  partida dessa conta, não um teto.
+- `MAX_RENDER_PIXELS` — teto de pixels de uma página renderizada (24 MP),
+  que protege a memória no zoom máximo.
+- `PAGE_MARGIN_PT` — margem, em pontos PDF, ao redor da folha na área de
+  leitura.
+- `UI_FONT_FAMILIES` / `MONO_FONT_FAMILIES` — listas de fallback de fonte da
+  interface; o Qt usa a primeira que existir na máquina.
 - Paths (`LIBRARY_FILE`, `HISTORY_FILE`, `HIGHLIGHTS_FILE`, `PREFS_FILE`,
   `GEOMETRY_FILE`, `TEMP_DIR`) — resolvidos por `_pick_base_dir()`.
 
@@ -753,6 +832,12 @@ permissão de usuário comum — a função testa a escrita (`touch`/`unlink`) e
 se falhar, cai para `%APPDATA%\Lector` (Windows) ou
 `~/.local/share/Lector` (Linux/Mac), para nunca perder biblioteca/histórico/
 grifos silenciosamente.
+
+> **Atenção ao renomear:** `_APP_NAME` ainda vale `"Lector"`, nome anterior
+> do produto. O valor é deliberado — ele define o caminho da pasta de dados,
+> e trocá-lo faria qualquer instalação existente perder biblioteca, grifos e
+> histórico ao não encontrar mais os JSONs. Mudar isso exige migrar os
+> arquivos da pasta antiga para a nova, não apenas editar a constante.
 
 Todo token novo de cor/fonte/voz deve ser adicionado **aqui**, nunca
 hardcoded num arquivo de `ui/` — é a regra de ouro repetida tanto no
@@ -818,7 +903,7 @@ tests/
 ```
 
 Cobertura é deliberadamente focada em `core/` e `data/` — os módulos sem
-dependência de Tk e com a lógica mais arriscada (`search_text` tem 4
+dependência da camada gráfica e com a lógica mais arriscada (`search_text` tem 4
 estratégias heurísticas; o cache de dicionário tem semântica de TTL
 assimétrica; vários módulos são acessados de múltiplas threads). `ui/` não
 tem testes automatizados — verificação é manual, seguindo o checklist do

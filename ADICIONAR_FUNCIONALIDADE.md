@@ -3,10 +3,10 @@
 ## Estrutura
 
 ```
-lector/
-├── main.py                 ← só inicializa
+ler_comigo/
+├── main.py                 ← só inicializa (QApplication + App)
 ├── config.py                ← cores, fontes, vozes, velocidades, caminhos
-├── core/                    ← lógica sem Tk (testável sem UI)
+├── core/                    ← lógica sem interface (testável sem UI)
 │   ├── pdf_renderer.py      ← abre PDF, renderiza páginas, extrai/busca texto
 │   ├── text.py              ← build_chunks() — frases do PDF agrupadas nos trechos do TTS
 │   ├── tts.py                ← gera áudio via edge-tts
@@ -14,30 +14,45 @@ lector/
 │   ├── player.py             ← controla pygame (play/pause/posição)
 │   ├── dictionary.py         ← busca de definições (dicio.com.br, Wiktionary, Free Dictionary)
 │   └── generation.py         ← GenerationGuard — cancela trabalho obsoleto entre threads
-├── data/                    ← persistência em JSON (sem Tk)
+├── data/                    ← persistência em JSON (sem interface)
 │   ├── _jsonio.py            ← escrita atômica + backup de JSON corrompido
 │   ├── library.py            ← biblioteca de livros (progresso, total de páginas, lido/não lido)
 │   ├── highlights.py         ← grifos por livro/página (identificados por id)
 │   ├── prefs.py              ← preferências persistidas (voz, velocidade, volume, zoom, etc.)
 │   └── history.py            ← histórico de sessões de leitura
-└── ui/                      ← interface (CustomTkinter), orquestrada via mixins
-    ├── app.py                 ← janela principal — monta os mixins, estado compartilhado
+└── ui/                      ← interface (PySide6/Qt)
+    ├── app.py                 ← janela principal (QMainWindow) — monta os
+    │                            widgets, liga os sinais, estado compartilhado
+    │   ── widgets: uma região da tela cada ──
+    ├── page_view.py           ← a página (QGraphicsView), zoom/pan, destaques
     ├── sidebar.py             ← biblioteca de livros, abrir/remover PDF
-    ├── viewer.py              ← canvas da página, zoom/pan, busca no PDF
-    ├── controls.py            ← transporte (play/pause/±página/±trecho), loop de leitura
+    ├── topbar.py              ← título, zoom, página, modo leitura
+    ├── transport.py           ← play/pause/±página/±trecho, barra de tempo
     ├── right_panel.py         ← voz, velocidade, volume, cor de grifo
-    ├── highlights_mixin.py    ← criar/apagar/exportar grifos, grifo efêmero da leitura
+    ├── collapsible.py         ← recolher/revelar as colunas laterais
+    ├── search.py              ← barra de busca (widget) + busca no livro (mixin)
+    │   ── mixins: um comportamento cada ──
+    ├── reading.py             ← loop de leitura TTS, destaque por palavra
+    ├── highlights_mixin.py    ← criar/apagar/exportar grifos, grifo efêmero
     ├── dict_popup.py          ← popup de definição de palavra
     ├── toc_window.py          ← janela de sumário
     ├── focus_dialog.py        ← modo foco (temporizador)
-    └── widgets.py             ← componentes Tk reutilizáveis
-                                 (flat_button, SeekBar, CollapsibleSection)
+    │   ── apoio ──
+    ├── theme.py               ← paleta, fonte e QSS da aplicação
+    ├── icons.py               ← ícones desenhados em código
+    └── widgets.py             ← componentes reutilizáveis (ClickSlider,
+                                 ElidedLabel, MenuButton, CollapsibleSection)
 ```
 
-`ui/app.py` junta todos os mixins numa única classe `App`; cada mixin assume
-que os outros já inicializaram o estado que usa (ver `App.__init__`). Lógica
-que não depende de Tk fica em `core/`/`data/` — é o que os testes em `tests/`
-exercitam sem precisar abrir a UI.
+A camada `ui/` mistura duas coisas de propósito, e saber qual é qual poupa
+tempo: **região da tela é widget** (classe própria, conversa por sinal, não
+conhece a `App`); **comportamento é mixin** da `App` (usa `self.renderer`,
+`self.view`, `self.player`, e por isso só funciona dentro dela).
+
+Lógica que não depende da interface fica em `core/`/`data/` — é o que os
+testes em `tests/` exercitam sem precisar abrir a UI. Foi essa regra que
+permitiu trocar a camada gráfica inteira de CustomTkinter para Qt sem tocar
+nos testes.
 
 ## Regra de ouro
 
@@ -58,10 +73,14 @@ exercitam sem precisar abrir a UI.
 | Preferências do usuário                | `data/prefs.py`           |
 | Histórico de sessões                   | `data/history.py`         |
 | Biblioteca / abrir PDF                 | `ui/sidebar.py`           |
-| Visualizador / zoom / busca na página  | `ui/viewer.py`            |
-| Transporte / loop de leitura           | `ui/controls.py`          |
+| Página, zoom, pan, camadas de destaque | `ui/page_view.py`         |
+| Barra superior (título, zoom, página)  | `ui/topbar.py`            |
+| Transporte e barra de tempo            | `ui/transport.py`         |
+| Loop de leitura / destaque por palavra | `ui/reading.py`           |
+| Busca no documento                     | `ui/search.py`            |
 | Painel de voz/velocidade/volume/cor    | `ui/right_panel.py`       |
 | Criar/apagar/exportar grifo            | `ui/highlights_mixin.py`  |
+| Cores, fonte e QSS da interface        | `ui/theme.py`             |
 | Atalhos de teclado / estado global     | `ui/app.py`               |
 
 ## Exemplos práticos
@@ -70,7 +89,7 @@ exercitam sem precisar abrir a UI.
 1. Em `data/library.py`, criar uma função `save_algo(path, valor)` que lê
    `_load()`, escreve a chave e chama `_save(d)` — siga o padrão de
    `save_total`/`mark_finished`.
-2. Usar essa função em `ui/sidebar.py` ou `ui/controls.py`, onde o evento
+2. Usar essa função em `ui/sidebar.py` ou `ui/reading.py`, onde o evento
    que deve disparar a mudança acontece.
 
 ### Adicionar busca no texto
@@ -80,8 +99,13 @@ para extrair o texto sob um grifo. A UI nunca deve acessar `PDFRenderer._doc`
 diretamente — adicione um método público no renderer em vez disso.
 
 ### Trocar resolução do PDF
-Em `config.py`, mudar `PDF_RENDER_DPI` para valor maior (melhor qualidade)
-ou menor (mais rápido).
+A página é rasterizada na escala que a tela pede (`zoom × DPI`), não num DPI
+fixo — então não há um botão único de "qualidade". Em `config.py`:
+
+- `PDF_RENDER_DPI` é o DPI de referência dessa conta.
+- `MAX_RENDER_PIXELS` é o teto de pixels de uma página no zoom máximo; é ele
+  que limita o consumo de memória. Subir melhora a nitidez no zoom alto e
+  custa RAM.
 
 ### Adicionar nova voz
 Em `config.py`, adicionar no dicionário `VOICES`:
@@ -98,13 +122,17 @@ python -c "import asyncio, edge_tts; [print(v['ShortName'], v['Locale'], v['Gend
 ```
 
 ### Adicionar uma seção ao painel direito
-Use `CollapsibleSection` de `ui/widgets.py` em `ui/right_panel.py`:
+Use `CollapsibleSection` de `ui/widgets.py` em `ui/right_panel.py`, seguindo
+o helper `section()` que já existe lá:
 ```python
-sec = CollapsibleSection(panel, "Minha seção", aberta=False,
-                         on_toggle=self._on_section_toggle)
-sec.pack(fill="x")
-ctk.CTkButton(sec.body, text="Ação", command=...).pack(padx=16, fill="x")
+sec = CollapsibleSection("Minha seção", open_=False)
+sec.toggled_open.connect(self.section_toggled)
+lay.addWidget(sec)
+sec.body_layout.addWidget(QPushButton("Ação", clicked=...))
 ```
+O estado aberto/recolhido de cada seção é persistido em `data/prefs.py` sob
+a chave `panel_sections`, por título — por isso o sinal `toggled_open`
+carrega o título da seção.
 Só voz, velocidade e volume ficam sempre visíveis — são os únicos que se
 ajustam durante a leitura. O resto começa recolhido para o painel caber
 na janela mínima (900×600) sem rolagem.
@@ -123,7 +151,7 @@ Em `config.py`, adicionar no dicionário `SPEEDS`:
 O grid de botões em `ui/right_panel.py` se atualiza automaticamente.
 
 ### Mudar como o texto é dividido em trechos para o TTS
-Edite `core/text.py` (não `ui/controls.py` — as funções são compartilhadas
+Edite `core/text.py` (não `ui/reading.py` — as funções são compartilhadas
 entre o loop de leitura e a navegação por trecho, e têm testes dedicados em
 `tests/test_text.py`):
 

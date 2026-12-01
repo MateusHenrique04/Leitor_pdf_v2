@@ -110,7 +110,8 @@ core/                 # lógica de negócio, sem dependência de UI
   player.py           # reprodução de áudio (pygame)
   generation.py       # cancelamento de trabalho obsoleto entre threads
 data/                 # persistência em JSON (biblioteca, histórico, grifos, preferências)
-ui/                   # interface (PySide6/Qt), via mixins compostos em App
+ui/                   # interface (PySide6/Qt): widgets por região da tela
+                      # + mixins de comportamento compostos em App
 tests/                # testes automatizados (pytest)
 ```
 
