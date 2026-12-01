@@ -133,7 +133,7 @@ def construir():
           "Mateus Henrique Silva Souza   ·   Vinícius Nunes Benedito",
           tam=17, alinhar=PP_ALIGN.CENTER)
     caixa(s, Cm(2.5), Cm(13.8), Cm(29), Cm(2.4),
-          "Orientador: [PREENCHER]\n"
+          "Orientador: Prof. Euller da Silva Ferreira\n"
           "Ciência da Computação — Universidade de Franca (Unifran) — 2026",
           tam=13, cor=CINZA, alinhar=PP_ALIGN.CENTER, espaco=1.3)
     notas(s, "[MATEUS] 0:00–0:20\n\n"

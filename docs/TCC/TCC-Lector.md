@@ -25,7 +25,7 @@ FRANCA
 > Computação da Universidade de Franca (Unifran), como requisito para
 > [DESCREVER A FINALIDADE CONFORME REGULAMENTO INSTITUCIONAL].
 >
-> Orientador: Prof. Dr. [NOME DO ORIENTADOR]
+> Orientador: Prof. Euller da Silva Ferreira
 
 FRANCA
 

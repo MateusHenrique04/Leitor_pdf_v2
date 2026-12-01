@@ -37,7 +37,7 @@ CAPA = {
                  "Ciência da Computação da Universidade de Franca (Unifran), "
                  "como requisito para [DESCREVER A FINALIDADE CONFORME "
                  "REGULAMENTO INSTITUCIONAL]."),
-    "orientador": "Orientador: Prof. Dr. [NOME DO ORIENTADOR]",
+    "orientador": "Orientador: Prof. Euller da Silva Ferreira",
 }
 
 
