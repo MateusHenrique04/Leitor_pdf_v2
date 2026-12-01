@@ -44,8 +44,13 @@ CAPA = {
 # ── formatação base ───────────────────────────────────────────────
 
 def configurar(doc: Document):
-    """Margens e fonte padrão segundo a ABNT NBR 14724."""
+    """Papel, margens e fonte padrão segundo a ABNT NBR 14724."""
     for sec in doc.sections:
+        # O python-docx herda o papel do template padrão, que é Carta
+        # (21,6 x 27,9 cm). A ABNT exige A4 — sem isto o documento sai
+        # com 1,8 cm a menos de altura e desloca tudo na impressão.
+        sec.page_width = Cm(21.0)
+        sec.page_height = Cm(29.7)
         sec.top_margin = Cm(3)
         sec.left_margin = Cm(3)
         sec.bottom_margin = Cm(2)

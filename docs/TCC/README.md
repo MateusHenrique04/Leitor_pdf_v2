@@ -23,9 +23,13 @@ que o modelo institucional pede para o sumário automático. Ao abrir no
 Word, clique com o botão direito sobre o sumário e escolha **Atualizar
 campo** para preencher os números de página.
 
-Formatação aplicada: Arial 12, espaçamento 1,5, texto justificado,
-margens de 3 cm (superior e esquerda) e 2 cm (inferior e direita),
-conforme a ABNT NBR 14724.
+Formatação aplicada: papel A4, Arial 12, espaçamento 1,5, texto
+justificado, margens de 3 cm (superior e esquerda) e 2 cm (inferior e
+direita), conforme a ABNT NBR 14724.
+
+O papel precisa ser definido explicitamente: o `python-docx` herda o
+template padrão do Word, que é Carta (21,6 x 27,9 cm). Sem isso o
+documento sai 1,8 cm mais baixo que o A4 e desloca tudo na impressão.
 
 ## O que falta preencher
 

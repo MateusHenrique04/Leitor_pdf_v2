@@ -1253,11 +1253,16 @@ automatizada e `docs/` para a documentação. Arquivos de dados do usuário
 — biblioteca, grifos, preferências, histórico — e artefatos de build são
 excluídos do versionamento.
 
-**Estratégia de branches.** Desenvolvimento em branch de trabalho
-(`melhorias-auditoria-codigo`), com integração na branch principal
-(`main`) por avanço rápido após a suíte de testes passar. A integração
-contínua é executada a cada envio para `main` e em cada solicitação de
-incorporação.
+**Estratégia de branches.** Desenvolvimento em branches de trabalho, com
+integração na branch principal (`main`) por avanço rápido após a suíte de
+testes passar — o histórico de `main` é linear, sem commits de mesclagem.
+Cada ciclo teve a sua: `melhorias-auditoria-codigo` para a auditoria de
+robustez e `copilot/atualizacao-2026-12-01` para a reimplementação da
+interface em Qt. A branch `feature/versao-mobile-tcc` mantém, em histórico
+independente, uma versão Android do leitor escrita em Kotlin, que não é
+integrada à `main` por se tratar de outra plataforma e outra stack. A
+integração contínua é executada a cada envio para `main` e em cada
+solicitação de incorporação.
 
 **Padrão de commits.** Prefixo indicando a natureza da alteração
 (`feat`, `fix`, `refactor`, `test`, `docs`), seguido de descrição
@@ -1442,12 +1447,16 @@ Controles inacessíveis por não mapeamento da árvore de widgets:
 
 | Métrica | Valor |
 |---|---|
-| Linhas de código-fonte (sem testes) | 5.380 |
-| Módulos | 9 em `core/`, 6 em `data/`, 11 em `ui/` |
+| Linhas de código-fonte (sem testes, excluídas linhas em branco) | 5.346 |
+| Módulos | 9 em `core/`, 6 em `data/`, 17 em `ui/` |
 | Testes automatizados | 122 (eram 79 antes deste ciclo) |
-| Cobertura de `core/` e `data/` | 75% |
+| Cobertura de `core/` e `data/` | 73% |
 | Verificação estática de estilo | Sem ocorrências |
 | Testes que exigem interface gráfica | Nenhum |
+
+O crescimento de `ui/` de 11 para 17 módulos é efeito da reimplementação
+em Qt: cada região da tela passou a ser um widget em arquivo próprio, no
+lugar dos mixins que compartilhavam o estado da janela.
 
 ## 17.5 Defeitos corrigidos durante a validação
 
@@ -1749,8 +1758,10 @@ versionamento do repositório.
 | Ampliação da suíte de testes | Outubro/2026 | 29/10/2026 | Concluída |
 | Refatoração da fluidez de narração | Novembro/2026 | 16/11/2026 | Concluída |
 | Revisão de interface e acessibilidade | Novembro/2026 | 16/11/2026 | Concluída |
+| Reimplementação da interface em Qt | Novembro/2026 | 16/11/2026 a 01/12/2026 | Concluída |
+| Modo foco automático e barras recolhíveis | Dezembro/2026 | 01/12/2026 | Concluída |
 | Testes e validação | Outubro a Novembro/2026 | 29/10/2026 a 16/11/2026 | Concluída |
-| Documentação | Setembro a Novembro/2026 | 13/09/2026 a 16/11/2026 | Concluída |
+| Documentação | Setembro a Dezembro/2026 | 13/09/2026 a 01/12/2026 | Concluída |
 | Apresentação final | `[PREENCHER]` | — | Pendente |
 
 ---
@@ -1864,7 +1875,7 @@ da integração, da documentação e dos testes.
 
 | Integrante | Responsabilidade principal | Atividades desenvolvidas | Entregas |
 |---|---|---|---|
-| Mateus Henrique Silva Souza | Concepção e construção da versão inicial | Definição da arquitetura inicial; integração entre extração de PDF, síntese de voz e reprodução; laço de leitura; navegação por trechos com atalhos de teclado; dicionário interativo com detecção de idioma; conversão de coordenadas de clique para pontos do PDF; modularização da interface em componentes; geração do executável | Versão funcional inicial (maio/2026); interface modularizada; executável distribuível |
+| Mateus Henrique Silva Souza | Concepção, versão inicial e reimplementação da interface | Definição da arquitetura inicial; integração entre extração de PDF, síntese de voz e reprodução; laço de leitura; navegação por trechos com atalhos de teclado; dicionário interativo com detecção de idioma; conversão de coordenadas de clique para pontos do PDF; modularização da interface em componentes; geração do executável; reimplementação da camada de interface em Qt, com a página como cena gráfica, modo foco automático e barras laterais recolhíveis; versão Android do leitor em Kotlin | Versão funcional inicial (maio/2026); interface modularizada; executável distribuível; interface em Qt (nov-dez/2026); versão mobile em branch própria |
 | Vinícius Nunes Benedito | Robustez, qualidade e refinamento | Auditoria de código; correção de defeitos de concorrência (token de geração, trava reentrante no renderizador, posição de áudio na pausa); identificação de grifos por UUID; escrita atômica de dados; reconstrução de parágrafos; agrupamento de frases; restabelecimento e reimplementação do acompanhamento por palavra; barra de tempo do audiolivro; revisão de interface e acessibilidade; suíte de testes; integração contínua; documentação técnica | Auditoria documentada (ago-out/2026); suíte ampliada de 79 para 122 testes; refatoração da fluidez e da interface (nov/2026); documentação técnica e deste TCC |
 
 **Atividades conjuntas:** definição do problema e dos requisitos;
@@ -1902,7 +1913,7 @@ apresentação final.
 | Figuras e tabelas estão identificadas | Atendido | Figuras numeradas com legenda e fonte |
 | O repositório está organizado | Atendido | Seção 15 |
 | O texto passou por revisão ortográfica e técnica | Pendente | A realizar pelos autores antes da entrega |
-| A versão final corresponde ao sistema apresentado | Atendido | Versão do sistema descrita neste documento: commit `30c9259` da branch `main` |
+| A versão final corresponde ao sistema apresentado | Atendido | Versão do sistema descrita neste documento: commit `0e8c059` da branch `main` |
 
 **Pendências para os autores antes da entrega:**
 
@@ -1916,6 +1927,6 @@ apresentação final.
    formatação das referências.
 6. Confirmar a divisão de responsabilidades da seção 27.
 7. Substituir os diagramas em arte ASCII por versões vetoriais, caso o
-   regulamento exija, e inserir capturas de tela da aplicação na seção
-   13.
+   regulamento exija. As capturas de tela da aplicação já constam da
+   seção 13.3 (Figuras 9 a 11).
 8. Realizar revisão ortográfica e técnica final.
