@@ -122,6 +122,23 @@ zoom/pan, cascata do dicionário), formatos dos arquivos JSON de estado e
 decisões de design, veja
 [`DOCUMENTACAO_TECNICA.md`](DOCUMENTACAO_TECNICA.md).
 
+## Branches do repositório
+
+| Branch | O que é |
+|---|---|
+| `main` | Versão **desktop** (Python + PySide6/Qt). É aqui que o app evolui. |
+| `feature/versao-mobile-tcc` | Versão **Android** (Kotlin + Gradle). Projeto separado, **histórico próprio** — não compartilha nenhum commit com a `main` e **não deve ser mergeada** nela: são stacks diferentes. Abra no Android Studio. |
+
+Branches já incorporadas à `main` (mantidas só por histórico, nenhum commit
+exclusivo): `melhorias-auditoria-codigo`, `copilot/deploy-workspace-2026-11-16`.
+
+> **Atenção ao clonar:** se `git fetch --all` não trouxer todas as branches,
+> verifique o refspec do remote — ele precisa ser o padrão:
+> ```bash
+> git config --get-all remote.origin.fetch   # esperado: +refs/heads/*:refs/remotes/origin/*
+> ```
+> Um refspec restrito a uma única branch esconde as outras do clone local.
+
 ## Licença
 
 [MIT](LICENSE).
