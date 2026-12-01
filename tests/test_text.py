@@ -1,6 +1,6 @@
 """
 Testes de core/text.py — split_sentences cobre os casos que a regex
-antiga duplicada em ui/controls.py quebrava errado: abreviações,
+antiga duplicada na camada de UI quebrava errado: abreviações,
 decimais, reticências, texto vazio e quebras de linha.
 """
 from core.text import build_chunks, split_sentences

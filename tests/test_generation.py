@@ -2,7 +2,7 @@
 Testes de core/generation.py — garante que uma geração antiga nunca
 volte a ser considerada "atual" depois que uma nova começa, mesmo que a
 execução antiga esteja parada (ex.: bloqueada num await) no momento em
-que a troca acontece. Ver ui/controls.py (_read_loop) para o uso real.
+que a troca acontece. Ver ui/reading.py (_read_loop) para o uso real.
 """
 from core.generation import GenerationGuard
 
