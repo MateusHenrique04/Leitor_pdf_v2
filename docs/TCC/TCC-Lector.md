@@ -5,7 +5,7 @@
 
 **VINÍCIUS NUNES BENEDITO**
 
-# LECTOR
+# LER COMIGO
 ## Leitor de PDF com narração sintetizada e acompanhamento visual sincronizado palavra a palavra
 
 FRANCA
@@ -18,7 +18,7 @@ FRANCA
 
 **VINÍCIUS NUNES BENEDITO**
 
-# LECTOR
+# LER COMIGO
 ## Leitor de PDF com narração sintetizada e acompanhamento visual sincronizado palavra a palavra
 
 > Trabalho de Conclusão de Curso apresentado ao Curso de Ciência da
@@ -70,7 +70,7 @@ FRANCA
 
 ## 1.1 Título
 
-**Lector: leitor de PDF com narração sintetizada e acompanhamento visual sincronizado palavra a palavra.**
+**Ler Comigo: leitor de PDF com narração sintetizada e acompanhamento visual sincronizado palavra a palavra.**
 
 ## 1.2 Área do projeto
 
@@ -90,13 +90,13 @@ e produzem uma narração entrecortada. Soluções comerciais de audiolivro,
 por sua vez, dependem de catálogos fechados e não aceitam o material que
 o estudante já possui.
 
-Este trabalho apresenta o Lector, uma aplicação desktop que converte
+Este trabalho apresenta o Ler Comigo, uma aplicação desktop que converte
 qualquer PDF com camada de texto em um audiolivro navegável, narrado por
 voz sintetizada, com a palavra pronunciada destacada na própria página
 enquanto o áudio toca. A solução foi desenvolvida em Python, utilizando
 PyMuPDF para extração e renderização das páginas, a biblioteca edge-tts
 para síntese de voz em português, inglês e espanhol, pygame para
-reprodução de áudio e CustomTkinter para a interface gráfica.
+reprodução de áudio e PySide6 (Qt) para a interface gráfica.
 
 O resultado é uma ferramenta funcional que reduziu o silêncio entre
 trechos lidos de 1,39 s para 0,45 s — uma pausa a cada 21,7 s de leitura
@@ -139,7 +139,7 @@ dislexia ou simplesmente com rotina que favorece o consumo auditivo, a
 capacidade de ouvir um documento qualquer — e não apenas os títulos que
 uma editora decidiu gravar — representa ganho concreto de autonomia.
 
-Este trabalho parte dessa lacuna. O Lector foi concebido como uma
+Este trabalho parte dessa lacuna. O Ler Comigo foi concebido como uma
 aplicação desktop que recebe um PDF com camada de texto e o transforma
 em experiência de audiolivro: reconstrói os parágrafos a partir da
 geometria da página, agrupa as frases em trechos de tamanho adequado
@@ -328,13 +328,14 @@ foi adotado neste trabalho como régua objetiva de legibilidade.
 ## 6.2 Tecnologias e abordagens relacionadas
 
 **Concorrência em interfaces gráficas.** Bibliotecas de interface
-baseadas em Tcl/Tk — caso do Tkinter e, por extensão, do CustomTkinter —
-exigem que operações sobre widgets ocorram na thread principal (PYTHON
-SOFTWARE FOUNDATION, 2025). Operações de longa duração, como requisições
-de rede ou renderização de páginas, precisam executar em threads
-separadas e devolver o resultado à thread de interface por mecanismo de
-agendamento. O projeto aplica esse padrão de forma sistemática, descrito
-na seção 10.3.
+gráfica exigem que operações sobre widgets ocorram na thread principal.
+No Qt, a restrição é explícita: todo objeto de interface pertence a uma
+thread e só pode ser manipulado a partir dela (QT COMPANY, 2026).
+Operações de longa duração, como requisições de rede ou renderização de
+páginas, precisam executar em threads separadas e devolver o resultado à
+thread de interface por um mecanismo próprio — no Qt, sinais com conexão
+enfileirada, que o laço de eventos entrega já na thread correta. O
+projeto aplica esse padrão de forma sistemática, descrito na seção 10.3.
 
 **Cancelamento de trabalho obsoleto.** Quando uma operação longa pode
 ser reiniciada antes de concluir, é necessário invalidar a execução
@@ -354,13 +355,13 @@ posição exibida não pode ser derivada dessa estimativa.
 
 ## 6.3 Trabalhos relacionados
 
-| Solução | Entrada aceita | Acompanhamento visual | Diferença em relação ao Lector |
+| Solução | Entrada aceita | Acompanhamento visual | Diferença em relação ao Ler Comigo |
 |---|---|---|---|
 | Leitores de tela (NVDA, JAWS, Narrador do Windows) | Qualquer aplicação | Cursor do leitor, sem relação com a página renderizada | Leem o texto na ordem do arquivo, sem reconstruir parágrafos; não exibem a página |
 | Adobe Acrobat Reader — recurso "Ler em voz alta" | PDF | Não destaca a palavra sobre a página | Narração por linha visual; utiliza vozes do sistema operacional |
 | Serviços de audiolivro (Audible, Storytel) | Catálogo fechado | Alguns títulos com texto sincronizado | Não aceitam PDF do usuário; dependem de gravação prévia |
 | Extensões de navegador para leitura em voz alta | Página web ou PDF aberto no navegador | Destaque em nível de sentença | Dependem do navegador; granularidade menor |
-| **Lector (este trabalho)** | **PDF local com camada de texto** | **Palavra destacada sobre a página renderizada** | **Requer conexão com a internet para a síntese de voz** |
+| **Ler Comigo (este trabalho)** | **PDF local com camada de texto** | **Palavra destacada sobre a página renderizada** | **Requer conexão com a internet para a síntese de voz** |
 
 A diferença central da proposta está na combinação de três
 características que, nas soluções levantadas, aparecem isoladamente:
@@ -495,7 +496,7 @@ números apresentados na seção 17 sejam reprodutíveis.
 | PyMuPDF | 2.0 | Abertura do PDF, renderização das páginas em imagem, extração de texto em níveis de bloco, linha e palavra, e leitura do sumário embutido |
 | edge-tts | 7.3.1 | Síntese de voz neural em português, inglês e espanhol, com marcação temporal em nível de palavra |
 | pygame | 2.6.1 | Reprodução do áudio MP3 a partir da memória e consulta da posição corrente de reprodução |
-| CustomTkinter | 6.0.0 | Componentes de interface com aparência moderna sobre o Tkinter da biblioteca padrão |
+| PySide6 (Qt) | 6.12.1 | Interface gráfica: widgets, cena gráfica da página (QGraphicsView) e entrega de resultados de threads de fundo à interface por sinais |
 | Pillow | 13.0.0 | Composição dos grifos sobre a imagem da página, redimensionamento e recorte da área visível |
 | langdetect | 1.0.9 | Detecção do idioma da página para direcionar a consulta ao dicionário correto |
 | requests | 2.34.2 | Requisições HTTP às fontes de definição de palavras |
@@ -527,12 +528,12 @@ prática: nenhum dos 12 arquivos de teste importa o pacote `ui`.
 ```
                     ┌─────────────────────────────┐
                     │           ui/               │
-                    │  (CustomTkinter + Tkinter)  │
+                    │        (PySide6 / Qt)       │
                     │                             │
                     │  app.py  — janela, estado   │
-                    │  sidebar · viewer · controls│
-                    │  right_panel · highlights   │
-                    │  dict_popup · toc · focus   │
+                    │  sidebar · page_view        │
+                    │  topbar · transport · theme │
+                    │  reading · dict_popup · toc │
                     └──────────┬──────────┬───────┘
                                │          │
               ┌────────────────┘          └───────────────┐
@@ -585,26 +586,31 @@ prática: nenhum dos 12 arquivos de teste importa o pacote `ui`.
 
 **Camada `ui/` — interface**
 
-A janela principal é composta por mixins, cada um responsável por uma
-região ou função: barra lateral (biblioteca), visualizador (página,
-zoom, busca), controles (transporte e barra de tempo), painel direito
-(ajustes), grifos, dicionário, sumário e modo foco. A classe `App`
-reúne os mixins e concentra o estado compartilhado.
+A interface combina duas formas de composição. As **regiões da tela**
+são widgets Qt independentes, instanciados pela janela principal: barra
+lateral da biblioteca, barra superior, área de leitura — uma cena
+gráfica em que a unidade é o ponto PDF —, barra de transporte e painel
+de ajustes. Os **comportamentos transversais** permanecem em mixins da
+classe `App`: laço de leitura, grifos, busca, dicionário, sumário e modo
+foco. A classe `App` instancia os widgets, reúne os mixins e concentra o
+estado compartilhado.
 
 ## 10.3 Modelo de concorrência
 
 A thread principal é propriedade exclusiva da interface. Toda operação
 de longa duração executa em thread separada e devolve o resultado por
-agendamento na thread de interface:
+sinal Qt: a thread de fundo apenas emite o sinal, e o laço de eventos o
+entrega já na thread da interface, sem que a thread de fundo toque em
+nenhum widget.
 
 | Operação | Onde executa | Retorno à interface |
 |---|---|---|
-| Abertura do PDF | Thread dedicada | Agendamento com resultado ou erro |
-| Renderização de página | Thread dedicada | Agendamento, descartado se a página já não for a corrente |
+| Abertura do PDF | Thread dedicada | Sinal com o documento aberto ou com o erro |
+| Renderização de página | Thread dedicada | Sinal, descartado se a página já não for a corrente |
 | Pré-renderização de páginas vizinhas | Threads auxiliares | Apenas preenche cache |
-| Laço de leitura (síntese e reprodução) | Thread dedicada com laço assíncrono | Agendamento a cada mudança de destaque |
-| Consulta ao dicionário | Thread dedicada | Agendamento com a definição |
-| Busca em todas as páginas | Thread dedicada | Agendamento com os resultados |
+| Laço de leitura (síntese e reprodução) | Thread dedicada com laço assíncrono | Sinal a cada mudança de destaque |
+| Consulta ao dicionário | Thread dedicada | Sinal com a definição |
+| Busca em todas as páginas | Thread dedicada | Sinal com os resultados |
 
 Dois mecanismos garantem a consistência. O **token de geração** invalida
 o laço de leitura anterior quando o usuário navega: a thread antiga
@@ -621,7 +627,7 @@ uso concorrente.
 
 ```
                             ┌──────────────────────────────────────┐
-                            │              LECTOR                  │
+                            │              LER COMIGO              │
                             │                                      │
                             │   ( Abrir PDF )                      │
                             │   ( Ouvir narração )                 │
@@ -916,7 +922,7 @@ e, abaixo, a barra de transporte. À direita, o painel de ajustes.
 
 ```
 ┌──────────┬───────────────────────────────────────┬──────────────┐
-│ LECTOR   │ Título do livro   − 100% +  LARGURA ⛶ │ VOZ          │
+│LER COMIGO│ Título do livro   − 100% +  LARGURA ⛶ │ VOZ          │
 │          │                           PÁG. 19/577 │  [Alvaro ▾]  │
 │ + Abrir  ├───────────────────────────────────────┤ VELOCIDADE   │
 │   PDF    │                                       │ 0.5 0.75 [1×]│
@@ -962,35 +968,49 @@ ações do livro e modo foco tornaram-se recolhíveis. O conteúdo passou a
 512 pixels e cabe sem rolagem.
 
 **Modo leitura.** Um comando (tecla Tab ou botão na barra superior)
-oculta as colunas laterais, levando a área de leitura de 48,1% para
-72,7% da janela.
+oculta as colunas laterais. Na interface atual, em janela de 1280x800, a
+coluna de leitura passa de 61,6% para 100% da largura, e a proporção da
+janela ocupada pela página cresce conforme a seção 17.3.
 
 ## 13.3 Evidências visuais
 
+A interface passou por duas etapas sucessivas. A primeira foi a revisão
+descrita na seção 13.2, aplicada sobre a implementação inicial em
+CustomTkinter e registrada na Figura 8. A segunda foi a
+reimplementação da camada de interface em Qt (PySide6), que manteve as
+decisões de layout validadas na etapa anterior — ajuste por largura,
+hierarquia da barra de transporte, painel recolhível e modo leitura — e
+as reconstruiu sobre uma cena gráfica cuja unidade é o ponto PDF. As
+Figuras 9 a 11 mostram a interface atual, em janela de 1280x800.
+
 ![Interface anterior à revisão](imagens/fig08-interface-anterior.png)
 
-*Figura 8 — Interface antes da revisão, em janela de 1008x612. Observa-se
-o cronômetro cortado pela linha superior da barra de transporte, os
-rótulos do painel direito em contraste insuficiente e os controles de
-modo foco e sumário fora da área visível. Fonte: elaborado pelos autores.*
+*Figura 8 — Implementação inicial em CustomTkinter, antes da revisão, em
+janela de 1008x612. Observa-se o cronômetro cortado pela linha superior
+da barra de transporte, os rótulos do painel direito em contraste
+insuficiente e os controles de modo foco e sumário fora da área visível.
+Fonte: elaborado pelos autores.*
 
 ![Tela inicial](imagens/fig09-tela-inicial.png)
 
-*Figura 9 — Tela inicial após a revisão, sem livro aberto. A barra de
-tempo permanece desabilitada e os rótulos do painel estão legíveis.
-Fonte: elaborado pelos autores.*
+*Figura 9 — Interface atual, em Qt, sem livro aberto. A barra de tempo
+permanece desabilitada, a biblioteca exibe o progresso por título e as
+seções do painel direito aparecem recolhidas. Fonte: elaborado pelos
+autores.*
 
 ![Leitura com destaque por palavra](imagens/fig10-leitura-com-destaque.png)
 
-*Figura 10 — Leitura em andamento. A palavra pronunciada aparece
-destacada em ciano sobre a página; a barra de tempo indica a posição e a
-duração estimada do livro. Fonte: elaborado pelos autores.*
+*Figura 10 — Leitura em andamento na interface atual. O trecho em
+narração aparece com fundo ciano claro e a palavra pronunciada no
+instante, em ciano saturado; a barra superior indica a página corrente e
+a barra inferior, a posição e a duração estimada do livro. Fonte:
+elaborado pelos autores.*
 
 ![Modo leitura](imagens/fig11-modo-leitura.png)
 
-*Figura 11 — Modo leitura ativado: painéis laterais ocultos e área de
-leitura ampliada de 48,1% para 72,7% da janela. Fonte: elaborado pelos
-autores.*
+*Figura 11 — Modo leitura ativado na mesma janela e na mesma página da
+Figura 10: as colunas laterais são ocultadas e a coluna de leitura passa
+a ocupar toda a largura da janela. Fonte: elaborado pelos autores.*
 
 ## 13.4 Acessibilidade
 
@@ -1130,8 +1150,8 @@ cerca de 1,2 s.
 **Objetivo.** Exibir a posição corrente e a duração total do livro e
 permitir salto para um instante escolhido.
 
-**Tecnologias utilizadas.** Python (biblioteca padrão), Tkinter Canvas
-(componente de barra construído para o projeto).
+**Tecnologias utilizadas.** Python (biblioteca padrão), PySide6
+(componente de barra derivado de QSlider, construído para o projeto).
 
 **Descrição da implementação.** Como o áudio é sintetizado sob demanda,
 não existe arquivo cuja duração possa ser medida. A duração total é
@@ -1172,7 +1192,8 @@ cada 4 segundos de relógio, sem salto nem congelamento.
 **Objetivo.** Manter a interface responsiva com o destaque mudando
 várias vezes por segundo.
 
-**Tecnologias utilizadas.** Pillow, Tkinter.
+**Tecnologias utilizadas.** Pillow e CustomTkinter na implementação
+otimizada; PySide6 (QGraphicsView) na implementação atual.
 
 **Descrição da implementação.** O destaque palavra a palavra tornou o
 redesenho uma operação frequente. A implementação original compunha os
@@ -1188,6 +1209,14 @@ redesenho redundante por mudança de palavra.
 **Resultado obtido.** O custo por mudança de palavra caiu de 104 ms
 (dois redesenhos completos) para 20,5 ms (um redesenho), redução de
 aproximadamente cinco vezes.
+
+**Situação na implementação atual.** A reimplementação em Qt eliminou a
+causa do problema em vez de otimizá-la: a página é um item de uma cena
+gráfica e cada destaque é outro item sobreposto a ela, de modo que mudar
+a palavra em destaque não recompõe nem redimensiona a imagem da página —
+apenas troca a geometria de retângulos que o próprio Qt redesenha. A
+composição por imagem descrita acima deixou de existir no caminho de
+redesenho.
 
 ## 14.6 Persistência e integridade dos dados
 
@@ -1375,6 +1404,24 @@ Proporção da janela ocupada pela página do livro:
 O espaço vazio ao redor da página, que chegava a 36,5% da janela na
 resolução mais alta, foi eliminado.
 
+Os números acima foram medidos sobre a implementação em CustomTkinter.
+Após a reimplementação da interface em Qt, a mesma proporção foi medida
+novamente, com o ajuste por largura ativo e com o modo leitura, sobre um
+livro de formato pequeno (252 x 331 pontos):
+
+| Resolução | Com ajuste por largura | Com modo leitura |
+|---|---|---|
+| 1008 x 612 | 29,5% | 58,1% |
+| 1300 x 820 | 40,2% | 65,1% |
+| 1920 x 1040 | 52,2% | 70,4% |
+
+A comparação direta com a tabela anterior não é imediata: as duas
+medições usam documentos de formato diferente, e a interface em Qt
+reserva uma margem fixa ao redor da página, ausente na versão anterior.
+O que as duas séries mostram em comum é o efeito do modo leitura, que
+praticamente dobra a área útil nas resoluções menores — justamente
+aquelas em que a limitação de espaço se manifesta.
+
 Legibilidade, segundo o critério 1.4.3 da WCAG 2.1:
 
 | Verificação | Antes | Depois |
@@ -1462,7 +1509,7 @@ tratava o sintoma e foi substituída, após nova medição, pela correção da
 modelagem.
 
 **Comparação com as soluções existentes.** Em relação às alternativas
-levantadas na seção 6.3, o Lector é a única da amostra que combina
+levantadas na seção 6.3, o Ler Comigo é a única da amostra que combina
 aceitação de PDF arbitrário do usuário, reconstrução da estrutura do
 texto antes da síntese e destaque em nível de palavra sobre a página
 renderizada. A contrapartida é a dependência de conexão com a internet,
@@ -1734,13 +1781,16 @@ PYGAME COMMUNITY. **Pygame documentation: pygame.mixer.music**. 2025.
 Disponível em: https://www.pygame.org/docs/ref/music.html. Acesso em: 16
 nov. 2026.
 
-PYTHON SOFTWARE FOUNDATION. **tkinter — Python interface to Tcl/Tk**.
-Python 3.11 documentation. 2025. Disponível em:
-https://docs.python.org/3/library/tkinter.html. Acesso em: 16 nov. 2026.
-
 PYTHON SOFTWARE FOUNDATION. **asyncio — Asynchronous I/O**. Python 3.11
 documentation. 2025. Disponível em:
 https://docs.python.org/3/library/asyncio.html. Acesso em: 16 nov. 2026.
+
+QT COMPANY. **Qt for Python (PySide6) documentation**. 2026. Disponível
+em: https://doc.qt.io/qtforpython-6/. Acesso em: 1 dez. 2026.
+
+QT COMPANY. **Threads and QObjects**. Qt 6 documentation. 2026.
+Disponível em: https://doc.qt.io/qt-6/threads-qobject.html. Acesso em: 1
+dez. 2026.
 
 RANY2. **edge-tts: Python module that allows you to use Microsoft Edge's
 online text-to-speech service**. 2025. Repositório GitHub. Disponível
