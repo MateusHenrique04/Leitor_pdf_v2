@@ -24,8 +24,8 @@ import shutil
 import threading
 import time
 
-from PySide6.QtCore import QByteArray, Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -56,6 +56,7 @@ from core.duration import BookTimeline
 from core.generation import GenerationGuard
 from core.pdf_renderer import PDFOpenError, PDFRenderer
 from core.player import Player
+from ui.collapsible import EdgeHandle, SideDock
 from ui.dict_popup import DictPopupMixin
 from ui.focus_dialog import FocusMixin
 from ui.highlights_mixin import HighlightsMixin
@@ -75,6 +76,10 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 # O zoom da versão Tk (padrão 2,5) tinha outra base de cálculo; usar a mesma
 # chave abriria o app com a página enorme. A nova guarda em chave própria.
 _ZOOM_PREF = "zoom_qt"
+
+# Modo foco automático: quanto tempo o mouse fica parado sobre o PDF (ou a
+# leitura em voz alta começa) antes de as barras laterais recolherem.
+AUTO_COLLAPSE_MS = 1800
 
 
 class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
@@ -122,6 +127,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         sections = p.get("panel_sections")
         self._pref_panel_sections = sections if isinstance(sections, dict) else {}
         self._reading_mode = bool(p.get("reading_mode"))
+        auto_collapse = p.get("auto_collapse")
+        self._pref_auto_collapse = True if auto_collapse is None else bool(auto_collapse)
 
         # Estado do livro / leitura
         self.renderer = None
@@ -160,6 +167,12 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.player.volume = self._pref_volume
         self._init_search()
         self._init_focus()
+
+        # Recolhimento automático das barras (ver _schedule_auto_collapse).
+        self._collapse_timer = QTimer(self)
+        self._collapse_timer.setSingleShot(True)
+        self._collapse_timer.setInterval(AUTO_COLLAPSE_MS)
+        self._collapse_timer.timeout.connect(self._auto_collapse_now)
 
         self._build()
         self._connect()
@@ -203,17 +216,34 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.view = PageView()
         self.view.restore(self._pref_zoom, self._pref_fit_mode)
         self.transport = TransportBar(self._autoscroll_enabled)
-        col.addWidget(self.topbar)
+        # A barra superior também fica num dock (anima a altura).
+        self.top_dock = SideDock(self.topbar, "top")
+        self.top_handle = EdgeHandle("Mostrar barra superior", "horizontal")
+        self.top_handle.hide()
+        col.addWidget(self.top_handle)
+        col.addWidget(self.top_dock)
         col.addWidget(self.search_bar)
         col.addWidget(self.view, 1)
         col.addWidget(self.transport)
         self.right_panel = RightPanel(
             self._pref_voice_name, self._pref_speed_label, self._pref_volume,
-            self._pref_highlight_label, self._pref_panel_sections)
+            self._pref_highlight_label, self._pref_panel_sections,
+            auto_collapse=self._pref_auto_collapse)
 
-        row.addWidget(self.sidebar)
+        # Os painéis ficam dentro de "docks" que animam a largura. As faixas de
+        # borda só aparecem com o painel recolhido e servem para reabri-lo.
+        self.left_dock = SideDock(self.sidebar, "left")
+        self.right_dock = SideDock(self.right_panel, "right")
+        self.left_handle = EdgeHandle("Mostrar biblioteca")
+        self.right_handle = EdgeHandle("Mostrar ajustes")
+        self.left_handle.hide()
+        self.right_handle.hide()
+
+        row.addWidget(self.left_handle)
+        row.addWidget(self.left_dock)
         row.addWidget(center, 1)
-        row.addWidget(self.right_panel)
+        row.addWidget(self.right_dock)
+        row.addWidget(self.right_handle)
 
         self.view.set_selection_color(self._highlight_color_hex)
         self.topbar.set_zoom_text(self.view.zoom)
@@ -277,6 +307,17 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         rp.toc_clicked.connect(self._show_toc)
         rp.focus_clicked.connect(self._open_focus_dialog)
         rp.section_toggled.connect(self._on_section_toggle)
+        rp.auto_collapse_toggled.connect(self._on_auto_collapse_toggled)
+
+        # Modo foco automático
+        self.left_handle.activated.connect(
+            lambda: self._reveal_dock(self.left_dock, self.left_handle))
+        self.right_handle.activated.connect(
+            lambda: self._reveal_dock(self.right_dock, self.right_handle))
+        self.top_handle.activated.connect(
+            lambda: self._reveal_dock(self.top_dock, self.top_handle))
+        self.transport.reveal_requested.connect(self._reveal_transport)
+        self.view.viewport().installEventFilter(self)
 
     # ──────────────────────────────────────────────────────────────
     # ATALHOS
@@ -293,17 +334,37 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         sc("Tab", self._on_tab)
         sc("Esc", self._on_escape)
 
+        # Setas precisam de ApplicationShortcut para funcionar mesmo quando
+        # um widget filho (slider, lista, painel lateral) tem o foco e
+        # consumiria o evento antes de chegar ao keyPressEvent da janela.
+        def _arrow(fn_normal, fn_ctrl):
+            def _handler():
+                # Nao interceptar quando um campo de texto tem o foco.
+                w = QApplication.focusWidget()
+                if isinstance(w, (QLineEdit, QSpinBox)):
+                    return
+                ctrl = bool(QApplication.keyboardModifiers()
+                            & Qt.KeyboardModifier.ControlModifier)
+                fn_ctrl() if ctrl else fn_normal()
+            return _handler
+
+        for _seq, _fn in (
+            ("Right",      _arrow(self._next_chunk, self._next_page)),
+            ("Left",       _arrow(self._prev_chunk, self._prev_page)),
+            ("Ctrl+Right", _arrow(self._next_page,  self._next_page)),
+            ("Ctrl+Left",  _arrow(self._prev_page,  self._prev_page)),
+        ):
+            _sh = QShortcut(QKeySequence(_seq), self)
+            _sh.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            _sh.activated.connect(_fn)
+
     def keyPressEvent(self, event):
-        """Teclas de leitura. Chegam aqui só quando nenhum campo de texto as
-        consumiu — então digitar na busca não pula frases nem muda o zoom."""
+        """Teclas de leitura. Chegam aqui so quando nenhum campo de texto as
+        consumiu — entao digitar na busca nao pula frases nem muda o zoom."""
         key = event.key()
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if key == Qt.Key.Key_Space and not ctrl:
             self._toggle_play()
-        elif key == Qt.Key.Key_Right:
-            self._next_page() if ctrl else self._next_chunk()
-        elif key == Qt.Key.Key_Left:
-            self._prev_page() if ctrl else self._prev_chunk()
         elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
             self.view.zoom_in()
         elif key == Qt.Key.Key_Minus:
@@ -385,12 +446,102 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         """Esconde/mostra os painéis laterais — a página ganha toda a largura."""
         self._reading_mode = not self._reading_mode
         prefs.set_value("reading_mode", self._reading_mode)
-        self._apply_reading_mode()
+        self._apply_reading_mode(animate=True)
 
-    def _apply_reading_mode(self):
-        self.sidebar.setVisible(not self._reading_mode)
-        self.right_panel.setVisible(not self._reading_mode)
+    def _apply_reading_mode(self, animate: bool = False):
+        """Modo leitura manual (Tab): painéis fora de cena, sem faixas de borda.
+        É independente do recolhimento automático, que é temporário."""
+        self._collapse_timer.stop()
+        for dock, handle in self._side_docks():
+            dock.set_open(not self._reading_mode, animate)
+            handle.hide()
+        # A barra superior tem o botão do modo leitura: nunca some por aqui.
+        self.top_dock.set_open(True, animate)
+        self.top_handle.hide()
+        self.transport.set_compact(False, animate)
         self.topbar.set_reading_active(self._reading_mode)
+
+    # ──────────────────────────────────────────────────────────────
+    # MODO FOCO AUTOMÁTICO (barras recolhem sozinhas durante a leitura)
+    # ──────────────────────────────────────────────────────────────
+
+    def _side_docks(self):
+        return ((self.left_dock, self.left_handle),
+                (self.right_dock, self.right_handle))
+
+    def _docks(self):
+        """Tudo o que recolhe por completo: laterais + barra superior."""
+        return self._side_docks() + ((self.top_dock, self.top_handle),)
+
+    def _auto_collapse_allowed(self) -> bool:
+        return (self._pref_auto_collapse and not self._reading_mode
+                and self.renderer is not None)
+
+    def _schedule_auto_collapse(self):
+        """Agenda o recolhimento. Reiniciar o timer é barato e idempotente."""
+        if self._auto_collapse_allowed():
+            self._collapse_timer.start()
+
+    @staticmethod
+    def _cursor_over(widget) -> bool:
+        return widget.rect().contains(widget.mapFromGlobal(QCursor.pos()))
+
+    def _auto_collapse_now(self):
+        if not self._auto_collapse_allowed() or not self.isActiveWindow():
+            return
+        # Menu aberto ou botão pressionado (arrastando slider/seleção): tenta depois.
+        if (QApplication.activePopupWidget() is not None
+                or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
+            self._collapse_timer.start()
+            return
+        # Cada barra decide por si: a que está sob o mouse (a pessoa está
+        # usando) fica; quando o mouse voltar ao PDF, o evento de entrada
+        # agenda de novo.
+        for dock, handle in self._docks():
+            if dock.is_open() and not (dock.isVisible() and self._cursor_over(dock)):
+                dock.set_open(False)
+                handle.show()
+        if not self._cursor_over(self.transport):
+            self.transport.set_compact(True)
+
+    def _reveal_dock(self, dock: SideDock, handle: EdgeHandle):
+        """Reabre um painel recolhido (mouse na borda). Só o lado tocado abre."""
+        self._collapse_timer.stop()
+        handle.hide()
+        dock.set_open(True)
+
+    def _reveal_transport(self):
+        """Mouse parou sobre a barra de baixo compacta: volta ao tamanho cheio."""
+        self._collapse_timer.stop()
+        self.transport.set_compact(False)
+
+    def _auto_expand(self):
+        """Devolve todas as barras (sem livro aberto, ou ao desligar a opção)."""
+        self._collapse_timer.stop()
+        if self._reading_mode:
+            return
+        for dock, handle in self._docks():
+            handle.hide()
+            dock.set_open(True)
+        self.transport.set_compact(False)
+
+    def _on_auto_collapse_toggled(self, on: bool):
+        self._pref_auto_collapse = on
+        prefs.set_value("auto_collapse", on)
+        if on:
+            self._schedule_auto_collapse()
+        else:
+            self._auto_expand()
+
+    def eventFilter(self, obj, event):
+        # Mouse entrou no PDF → conta o tempo para recolher; saiu → cancela.
+        if obj is self.view.viewport():
+            t = event.type()
+            if t == QEvent.Type.Enter:
+                self._schedule_auto_collapse()
+            elif t == QEvent.Type.Leave:
+                self._collapse_timer.stop()
+        return super().eventFilter(obj, event)
 
     def _show_page(self, n: int):
         """Mostra a página n (thread da UI). Chamado pelo loop de leitura via
@@ -455,6 +606,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         if self.renderer:
             self.renderer.close()
             self.renderer = None
+        self._auto_expand()     # sem livro, não há o que focar
         self.current_path = None
         self._timeline = None
         self._reading_pos = None

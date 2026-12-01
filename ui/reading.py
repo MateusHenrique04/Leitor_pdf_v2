@@ -306,6 +306,7 @@ class ReadingMixin:
             self._timer_running = True
             self._last_tick = time.time()
             self._follow_suppressed = False
+            self._schedule_auto_collapse()   # começou a ler: barras recolhem
         else:
             self.player.pause()
             self.transport.set_playing(False)

@@ -57,9 +57,10 @@ class RightPanel(QWidget):
     toc_clicked = Signal()
     focus_clicked = Signal()
     section_toggled = Signal(str, bool)
+    auto_collapse_toggled = Signal(bool)
 
     def __init__(self, voice: str, speed: str, volume: float, color_label: str,
-                 sections: dict, parent=None):
+                 sections: dict, auto_collapse: bool = True, parent=None):
         super().__init__(parent)
         self.setObjectName("rightPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -125,6 +126,17 @@ class RightPanel(QWidget):
         vrow.addWidget(self._vol, 1)
         vrow.addWidget(self._vol_lbl)
         lay.addLayout(vrow)
+
+        # ── Modo foco automático ─────────────────────────
+        lay.addSpacing(6)
+        self._btn_auto = _action_button("Recolher barras ao ler", checkable=True)
+        self._btn_auto.setChecked(auto_collapse)
+        self._btn_auto.setToolTip(
+            "Enquanto você lê, esconde as barras laterais e a superior\n"
+            "e deixa a barra de baixo compacta.\n"
+            "Encoste o mouse na borda da janela para reabrir.")
+        self._btn_auto.toggled.connect(self.auto_collapse_toggled)
+        lay.addWidget(self._btn_auto)
 
         sep = QFrame()
         sep.setObjectName("separator")

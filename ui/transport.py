@@ -1,13 +1,14 @@
 """ui/transport.py — barra de controles: linha do tempo do audiolivro e transporte."""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEasingCurve, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from config import C
@@ -16,6 +17,13 @@ from ui.theme import mono_font
 from ui.widgets import ClickSlider
 
 SEEK_RESOLUTION = 10_000
+
+# Modo compacto (foco): margens, espaçamento e o tamanho de cada botão
+# (lado, ícone) no estado cheio → compacto.
+_MARGIN_V = (12, 5)
+_SPACING = (10, 4)
+_COMPACT_MS = 180
+_HOVER_EXPAND_MS = 350
 
 
 def _round_button(ic: str, size: int, tip: str, name: str = "round",
@@ -39,6 +47,7 @@ class TransportBar(QFrame):
     next_page = Signal()
     autoscroll_toggled = Signal(bool)
     seek_fraction = Signal(float)
+    reveal_requested = Signal()      # mouse ficou sobre a barra compacta
 
     def __init__(self, autoscroll: bool, parent=None):
         super().__init__(parent)
@@ -53,9 +62,10 @@ class TransportBar(QFrame):
         outer.addWidget(accent)
 
         body = QVBoxLayout()
-        body.setContentsMargins(24, 12, 24, 12)
-        body.setSpacing(10)
+        body.setContentsMargins(24, _MARGIN_V[0], 24, _MARGIN_V[0])
+        body.setSpacing(_SPACING[0])
         outer.addLayout(body)
+        self._body = body
 
         # Linha do tempo: posição · barra · duração estimada. É o elemento
         # principal da barra — onde você está no livro.
@@ -98,10 +108,21 @@ class TransportBar(QFrame):
         b_next_page.clicked.connect(self.next_page)
         for w in (b_prev_page, b_prev_chunk, self._play, b_next_chunk, b_next_page):
             btns.addWidget(w)
+        # (botão, lado cheio, lado compacto, ícone cheio, ícone compacto)
+        self._sized_btns = [
+            (b_prev_page, 42, 32, 18, 16),
+            (b_prev_chunk, 36, 28, 16, 14),
+            (self._play, 64, 44, 26, 20),
+            (b_next_chunk, 36, 28, 16, 14),
+            (b_next_page, 42, 32, 18, 16),
+        ]
         btns.addStretch(1)
         body.addLayout(btns)
 
-        foot = QHBoxLayout()
+        # Rodapé (auto-scroll + cronômetro): é o que some no modo compacto.
+        self._foot_box = QWidget()
+        foot = QHBoxLayout(self._foot_box)
+        foot.setContentsMargins(0, 0, 0, 0)
         foot.setSpacing(14)
         foot.addStretch(1)
         self._autoscroll = QPushButton("Auto-scroll")
@@ -118,7 +139,7 @@ class TransportBar(QFrame):
         foot.addWidget(self._autoscroll)
         foot.addWidget(self._session)
         foot.addStretch(1)
-        body.addLayout(foot)
+        body.addWidget(self._foot_box)
 
         # Aviso transitório (falha de TTS/rede) — some sozinho.
         self._status = QLabel("")
@@ -129,6 +150,77 @@ class TransportBar(QFrame):
         self._status_timer = QTimer(self)
         self._status_timer.setSingleShot(True)
         self._status_timer.timeout.connect(lambda: self._status.setVisible(False))
+
+        # Compacto: t = 0 (cheio) … 1 (compacto), animado.
+        self._compact = False
+        self._t = 0.0
+        self._foot_full = 0
+        self._anim = QVariantAnimation(self)
+        self._anim.setDuration(_COMPACT_MS)
+        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(lambda v: self._apply_compactness(float(v)))
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(_HOVER_EXPAND_MS)
+        self._hover_timer.timeout.connect(self._on_hover_timeout)
+
+    # — modo compacto ————————————————————————————————————
+    def is_compact(self) -> bool:
+        return self._compact
+
+    def set_compact(self, compact: bool, animate: bool = True):
+        """Compacto: botões menores, margens menores e sem o rodapé. Play,
+        frase/página e a linha do tempo continuam todos ao alcance."""
+        running = self._anim.state() == QVariantAnimation.State.Running
+        if compact == self._compact and not running:
+            return
+        self._compact = compact
+        self._anim.stop()
+        if compact and self._t == 0.0:
+            self._foot_full = self._foot_box.sizeHint().height()   # mede o cheio
+        target = 1.0 if compact else 0.0
+        if not animate:
+            self._apply_compactness(target)
+            return
+        self._anim.setStartValue(self._t)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def _apply_compactness(self, t: float):
+        self._t = t
+
+        def lerp(pair: tuple[int, int]) -> int:
+            return int(round(pair[0] + (pair[1] - pair[0]) * t))
+
+        m = lerp(_MARGIN_V)
+        self._body.setContentsMargins(24, m, 24, m)
+        self._body.setSpacing(lerp(_SPACING))
+        for btn, full, small, ic_full, ic_small in self._sized_btns:
+            side = lerp((full, small))
+            btn.setFixedSize(side, side)
+            ic = lerp((ic_full, ic_small))
+            btn.setIconSize(QSize(ic, ic))
+        if t <= 0.0:
+            self._foot_box.setMaximumHeight(16777215)
+            self._foot_box.setVisible(True)
+        elif t >= 1.0:
+            self._foot_box.setVisible(False)
+        else:
+            self._foot_box.setVisible(True)
+            self._foot_box.setMaximumHeight(int(self._foot_full * (1.0 - t)))
+
+    def enterEvent(self, event):
+        if self._compact:
+            self._hover_timer.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_timer.stop()
+        super().leaveEvent(event)
+
+    def _on_hover_timeout(self):
+        if self._compact:
+            self.reveal_requested.emit()
 
     # — API ——————————————————————————————————————————————
     def set_playing(self, playing: bool):
