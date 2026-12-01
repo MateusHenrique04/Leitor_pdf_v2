@@ -128,7 +128,7 @@ decisões de design, veja
 | Branch | O que é |
 |---|---|
 | `main` | Versão **desktop** (Python + PySide6/Qt). É aqui que o app evolui. |
-| `feature/versao-mobile-tcc` | Versão **Android** (Kotlin + Gradle). Projeto separado, **histórico próprio** — não compartilha nenhum commit com a `main` e **não deve ser mergeada** nela: são stacks diferentes. Abra no Android Studio. |
+| `feature/versao-mobile-tcc` | Versão **Android** (Kotlin + Gradle). Projeto separado, **histórico próprio** — não compartilha nenhum commit com a `main` e **não deve ser mergeada** nela: são stacks diferentes. Como compilar e instalar: [`docs/MOBILE.md`](docs/MOBILE.md). |
 
 Branches já incorporadas à `main` (mantidas só por histórico, nenhum commit
 exclusivo): `melhorias-auditoria-codigo`, `copilot/deploy-workspace-2026-11-16`.

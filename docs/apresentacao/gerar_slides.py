@@ -437,6 +437,41 @@ def construir():
              "• 'Funciona em PDF escaneado?' — Não, precisa de camada de texto. "
              "OCR é trabalho futuro.")
 
+    # 12 ── reserva: versão Android ────────────────────────────────
+    s = slide_vazio(prs)
+    barra_titulo(s, "Reserva — versão Android", "extra")
+    imagem(s, "mobile-biblioteca.png", Cm(2.4), Cm(3.6), Cm(6.4))
+    imagem(s, "mobile-leitura.png", Cm(9.6), Cm(3.6), Cm(6.4))
+    caixa(s, Cm(17.6), Cm(4.0), Cm(14.6), Cm(11),
+          "Port em Kotlin, em desenvolvimento\n\n"
+          "•  Compila e roda: biblioteca, abertura de\n"
+          "    PDF pelo seletor do sistema e tela de\n"
+          "    leitura com a página renderizada\n\n"
+          "•  A lógica de texto foi portada do Python,\n"
+          "    com os testes vindos junto\n\n"
+          "•  O índice de narração do livro inteiro é\n"
+          "    montado na primeira abertura — 506\n"
+          "    trechos em 24,5 s, nas 64 páginas\n\n"
+          "•  Vive em branch separada: é outra stack,\n"
+          "    não integrada à versão desktop\n\n"
+          "Não faz parte do escopo medido neste\n"
+          "trabalho — aparece como trabalho futuro.",
+          tam=14, espaco=1.3)
+    notas(s, "SLIDE DE RESERVA — só abrir se a banca perguntar sobre mobile.\n\n"
+             "Capturas reais do app rodando em emulador Android 14.\n\n"
+             "O QUE PODE DIZER:\n"
+             "O port em Kotlin já compila e roda. Abre o PDF pelo seletor do\n"
+             "sistema, renderiza a página e monta o índice de narração do livro\n"
+             "inteiro — 506 trechos em 24,5 segundos nas 64 páginas do Descartes.\n"
+             "A lógica de texto foi portada do Python junto com os testes.\n\n"
+             "SEJA HONESTO SOBRE O ESCOPO: a versão Android NÃO está medida neste\n"
+             "TCC. O documento descreve a aplicação desktop. Se a banca perguntar\n"
+             "por resultados do mobile, a resposta é que ainda não há — está em\n"
+             "desenvolvimento e consta como trabalho futuro.\n\n"
+             "CUIDADO: o app mobile ainda se chama 'Lector', o nome antigo.\n"
+             "Se perguntarem, diga que a renomeação para Ler Comigo foi feita no\n"
+             "desktop e o mobile ainda não acompanhou.")
+
     SAIDA.parent.mkdir(parents=True, exist_ok=True)
     prs.save(SAIDA)
     print(f"gerado: {SAIDA}")

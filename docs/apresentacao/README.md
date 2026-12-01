@@ -6,6 +6,7 @@
 | `ROTEIRO.md` | Roteiro impresso: divisão por apresentador, tempos, roteiro da demo e respostas a perguntas prováveis |
 | `gerar_slides.py` | Gera o `.pptx`. Edite aqui, não no PowerPoint, para não perder as alterações |
 | `imagens/` | Capturas do aplicativo usadas nos slides |
+| `checar_audio.py` | Verificador de audio, para rodar no notebook antes de apresentar |
 
 ## Regerar o deck
 

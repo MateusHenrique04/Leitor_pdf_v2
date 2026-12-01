@@ -1,6 +1,7 @@
 # Roteiro da apresentação — 8 minutos, dois apresentadores
 
-Deck: [`Ler-Comigo-banca.pptx`](Ler-Comigo-banca.pptx) (11 slides).
+Deck: [`Ler-Comigo-banca.pptx`](Ler-Comigo-banca.pptx) (12 slides, os
+dois ultimos de reserva).
 Cada slide traz este mesmo roteiro nas **anotações do apresentador** — no
 PowerPoint, Apresentação de Slides → Modo de Exibição do Apresentador.
 
@@ -23,7 +24,8 @@ fecha (4:00–8:00).
 | 6:20 – 7:10 | 8 | Vinícius | Resultado: acompanhamento e interface |
 | 7:10 – 7:40 | 9 | Vinícius | Qualidade e limitações |
 | 7:40 – 8:00 | 10 | Vinícius | Conclusão |
-| — | 11 | — | Reserva, só se a banca pedir |
+| — | 11 | — | Reserva: busca, grifos, modo leitura |
+| — | 12 | — | Reserva: versao Android |
 
 Oito minutos passam rápido. O bloco que **não** pode ser cortado é a
 demonstração; se o tempo apertar, resuma os slides 7 e 8 em uma frase
@@ -103,8 +105,10 @@ Seção 27, levantada a partir do histórico do repositório.
 
 ## Antes de apresentar
 
-- [ ] Preencher **Orientador** no slide 1 (hoje está `[PREENCHER]`)
 - [ ] Ensaiar uma vez inteiro, com cronômetro — o tempo só fecha
       ensaiando
 - [ ] Ensaiar a passagem do slide 5 (é onde dupla costuma se atrapalhar)
 - [ ] Levar o `.pptx` em pendrive **e** enviado para o próprio e-mail
+- [ ] Rodar `checar_audio.py` no notebook, com o projetor ligado
+- [ ] Se for mostrar o app Android, instalar o APK no celular antes
+      (ver [`../MOBILE.md`](../MOBILE.md)) — nao conte com emulador
