@@ -1,0 +1,67 @@
+@startuml
+
+skinparam dpi 300
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #2B2B2B
+skinparam ArrowFontColor #2B2B2B
+skinparam RectangleBorderColor #2B2B2B
+skinparam RectangleBackgroundColor #F2F2F2
+skinparam RectangleFontColor #000000
+skinparam PackageBorderColor #2B2B2B
+skinparam PackageBackgroundColor #FAFAFA
+skinparam ClassBorderColor #2B2B2B
+skinparam ClassBackgroundColor #F2F2F2
+skinparam ClassFontColor #000000
+skinparam ClassAttributeFontColor #000000
+skinparam ActorBorderColor #2B2B2B
+skinparam ActorBackgroundColor #F2F2F2
+skinparam UsecaseBorderColor #2B2B2B
+skinparam UsecaseBackgroundColor #F2F2F2
+skinparam ParticipantBorderColor #2B2B2B
+skinparam ParticipantBackgroundColor #F2F2F2
+skinparam SequenceLifeLineBorderColor #8A8A8A
+skinparam NoteBorderColor #2B2B2B
+skinparam NoteBackgroundColor #FFFDE7
+skinparam ActivityBorderColor #2B2B2B
+skinparam ActivityBackgroundColor #F2F2F2
+skinparam ActivityDiamondBorderColor #2B2B2B
+skinparam ActivityDiamondBackgroundColor #F2F2F2
+
+skinparam sequenceMessageAlign left
+actor "Leitor" as U
+participant "App\n_read_loop" as A
+participant "core.text" as T
+participant "core.tts" as S
+participant "PDFRenderer" as R
+participant "word_sync" as W
+participant "Player" as P
+
+U -> A : reproduzir
+A -> R : text_for_page(n)
+R --> A : texto, um parágrafo por linha
+A -> T : build_chunks(texto)
+T --> A : trechos de ~240 caracteres
+
+A -> S : speak(trecho[i])
+note right of A : assíncrono;\njá dispara o trecho[i+1]
+S --> A : MP3 + marcação por palavra
+
+A -> R : word_rects(n)
+R --> A : palavras com retângulos (cache)
+A -> W : word_bboxes(palavras, marcações, cursor)
+W --> A : [(início, fim, retângulo)] + novo cursor
+
+A -> P : desenha o trecho (fundo tênue)
+A -> P : play(MP3)
+
+loop a cada 30 ms, enquanto houver fala
+  A -> P : get_pos()
+  P --> A : posição corrente
+  A -> U : destaca a palavra e rola a página
+end
+
+note over A : interrompe em speech_end(marcações)\npausa deliberada de 0,05 s\nsegue para o próximo trecho
+@enduml

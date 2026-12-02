@@ -1,0 +1,40 @@
+@startuml
+
+skinparam dpi 300
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #2B2B2B
+skinparam ArrowFontColor #2B2B2B
+skinparam RectangleBorderColor #2B2B2B
+skinparam RectangleBackgroundColor #F2F2F2
+skinparam RectangleFontColor #000000
+skinparam PackageBorderColor #2B2B2B
+skinparam PackageBackgroundColor #FAFAFA
+skinparam ClassBorderColor #2B2B2B
+skinparam ClassBackgroundColor #F2F2F2
+skinparam ClassFontColor #000000
+skinparam ClassAttributeFontColor #000000
+skinparam ActorBorderColor #2B2B2B
+skinparam ActorBackgroundColor #F2F2F2
+skinparam UsecaseBorderColor #2B2B2B
+skinparam UsecaseBackgroundColor #F2F2F2
+skinparam ParticipantBorderColor #2B2B2B
+skinparam ParticipantBackgroundColor #F2F2F2
+skinparam SequenceLifeLineBorderColor #8A8A8A
+skinparam NoteBorderColor #2B2B2B
+skinparam NoteBackgroundColor #FFFDE7
+skinparam ActivityBorderColor #2B2B2B
+skinparam ActivityBackgroundColor #F2F2F2
+skinparam ActivityDiamondBorderColor #2B2B2B
+skinparam ActivityDiamondBackgroundColor #F2F2F2
+
+left to right direction
+rectangle "ESQUERDA\n\n<b>BARRA LATERAL</b>\n\nBiblioteca de livros\nAbas  Lendo / Lidos\nProgresso por título\nBotão  Abrir PDF" as SB
+rectangle "CENTRO\n\n<b>BARRA SUPERIOR</b>\ntítulo · zoom · modo de ajuste · página atual\n\n<b>ÁREA DE LEITURA</b>\na página renderizada; a palavra narrada\naparece destacada sobre ela\n\n<b>BARRA DE TRANSPORTE</b>\nposição e duração · trecho e página\nreproduzir e pausar · cronômetro" as CE
+rectangle "DIREITA\n\n<b>PAINEL DE AJUSTES</b>\n\nSempre visíveis:\nvoz · velocidade · volume\n\nRecolhíveis:\nGrifos · Este livro · Modo foco" as RP
+
+SB -[hidden]-> CE
+CE -[hidden]-> RP
+@enduml

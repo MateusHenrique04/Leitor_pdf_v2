@@ -10,7 +10,18 @@ modelo institucional (28 seções) a partir do sistema deste repositório.
 | `TCC-Lector.md` | Texto completo. É a **fonte** — edite aqui |
 | `TCC-Lector.docx` | Versão para o Word, gerada a partir do `.md` |
 | `gerar_docx.py` | Converte o `.md` no `.docx` |
-| `imagens/` | Capturas de tela do aplicativo usadas na seção 13 |
+| `imagens/` | Figuras do documento: diagramas (1 a 7) e capturas de tela (8 a 11) |
+| `diagramas/` | Fontes PlantUML dos diagramas e `gerar_diagramas.py` |
+| `diagramas/svg/` | Os mesmos diagramas em vetor, se o regulamento exigir |
+
+## Regerar os diagramas
+
+```bash
+python docs/TCC/diagramas/gerar_diagramas.py
+```
+
+Requer Java e o `plantuml.jar` (ver `JAVA_HOME` e `PLANTUML_JAR` no
+script). Gera PNG em `imagens/` e SVG em `diagramas/svg/`.
 
 ## Regerar o `.docx` depois de editar o `.md`
 

@@ -18,6 +18,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
+from PIL import Image
 
 BASE = Path(__file__).resolve().parent
 FONTE = "Arial"
@@ -144,18 +145,32 @@ def folha_de_rosto(doc):
     quebra_pagina(doc)
 
 
-def sumario_automatico(doc):
+def sumario_automatico(doc, secoes):
+    """
+    Sumário como campo TOC do Word, que o usuário atualiza para obter os
+    números de página (Referências > Sumário > Atualizar campo).
+
+    O texto de reserva dentro do campo é a lista real das seções, e não um
+    aviso. Um campo TOC não atualizado imprime exatamente o que estiver
+    ali dentro: se fosse "clique para atualizar", seria isso que sairia na
+    página do sumário de um documento encadernado. Com a lista, o pior
+    caso é um sumário sem números de página — ruim, mas não vexatório.
+    """
     centrado(doc, "SUMÁRIO", tam=12, negrito=True)
     linhas_vazias(doc, 1)
     p = doc.add_paragraph()
+    p.paragraph_format.line_spacing = 1.5
     fld = OxmlElement("w:fldSimple")
     fld.set(qn("w:instr"), r'TOC \o "1-3" \h \z \u')
-    aviso = OxmlElement("w:r")
-    t = OxmlElement("w:t")
-    t.text = ("Clique com o botão direito aqui e escolha “Atualizar campo” "
-              "para gerar o sumário.")
-    aviso.append(t)
-    fld.append(aviso)
+    run = OxmlElement("w:r")
+    for i, titulo in enumerate(secoes):
+        if i:
+            run.append(OxmlElement("w:br"))
+        t = OxmlElement("w:t")
+        t.text = titulo
+        t.set(qn("xml:space"), "preserve")
+        run.append(t)
+    fld.append(run)
     p._p.append(fld)
     quebra_pagina(doc)
 
@@ -180,6 +195,27 @@ def escrever_inline(par, texto):
             par.add_run(pedaco[1:-1]).italic = True
         else:
             par.add_run(pedaco)
+
+
+# Area util do texto em A4 com margens de 3 cm (sup./esq.) e 2 cm
+# (inf./dir.). A altura maxima deixa folga para a legenda da figura.
+LARGURA_MAX_CM = 16.0
+ALTURA_MAX_CM = 20.5
+
+
+def encaixar(caminho: Path) -> tuple[Cm, Cm]:
+    """
+    Dimensoes da imagem para caber na mancha de texto, sem distorcer.
+
+    Fixar so a largura quebrava as figuras altas: o diagrama de casos de
+    uso media 31 cm de altura e o de preparacao do texto 34 cm, ambos
+    acima dos 24,7 cm de area util do A4 — o Word partia a imagem entre
+    duas paginas. Aqui a escala obedece a dimensao mais restritiva.
+    """
+    with Image.open(caminho) as im:
+        px_l, px_a = im.size
+    escala = min(LARGURA_MAX_CM / px_l, ALTURA_MAX_CM / px_a)
+    return Cm(px_l * escala), Cm(px_a * escala)
 
 
 def add_tabela(doc, linhas):
@@ -263,7 +299,8 @@ def converter(doc, markdown: str):
         if m:
             caminho = BASE / m.group(2)
             if caminho.exists():
-                doc.add_picture(str(caminho), width=Cm(15))
+                largura, altura = encaixar(caminho)
+                doc.add_picture(str(caminho), width=largura, height=altura)
                 doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
             i += 1
             continue
@@ -343,13 +380,25 @@ def converter(doc, markdown: str):
             escrever_inline(p, texto)
 
 
+def titulos_de_secao(markdown: str) -> list[str]:
+    """Títulos de primeiro nível, lidos do próprio documento.
+
+    Extrair daqui, em vez de manter uma lista à parte, garante que o texto
+    de reserva do sumário nunca divirja das seções existentes.
+    """
+    return re.findall(r"^# (\d+ .+)$", markdown, re.M)
+
+
 def main():
     md = (BASE / "TCC-Lector.md").read_text(encoding="utf-8")
+    secoes = titulos_de_secao(md)
+    if len(secoes) != 28:
+        print(f"  aviso: {len(secoes)} seções de primeiro nível (esperado 28)")
     doc = Document()
     configurar(doc)
     capa(doc)
     folha_de_rosto(doc)
-    sumario_automatico(doc)
+    sumario_automatico(doc, secoes)
     converter(doc, md)
     destino = BASE / "TCC-Lector.docx"
     doc.save(destino)

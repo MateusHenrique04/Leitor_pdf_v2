@@ -1,0 +1,119 @@
+@startuml
+
+skinparam dpi 300
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #2B2B2B
+skinparam ArrowFontColor #2B2B2B
+skinparam RectangleBorderColor #2B2B2B
+skinparam RectangleBackgroundColor #F2F2F2
+skinparam RectangleFontColor #000000
+skinparam PackageBorderColor #2B2B2B
+skinparam PackageBackgroundColor #FAFAFA
+skinparam ClassBorderColor #2B2B2B
+skinparam ClassBackgroundColor #F2F2F2
+skinparam ClassFontColor #000000
+skinparam ClassAttributeFontColor #000000
+skinparam ActorBorderColor #2B2B2B
+skinparam ActorBackgroundColor #F2F2F2
+skinparam UsecaseBorderColor #2B2B2B
+skinparam UsecaseBackgroundColor #F2F2F2
+skinparam ParticipantBorderColor #2B2B2B
+skinparam ParticipantBackgroundColor #F2F2F2
+skinparam SequenceLifeLineBorderColor #8A8A8A
+skinparam NoteBorderColor #2B2B2B
+skinparam NoteBackgroundColor #FFFDE7
+skinparam ActivityBorderColor #2B2B2B
+skinparam ActivityBackgroundColor #F2F2F2
+skinparam ActivityDiamondBorderColor #2B2B2B
+skinparam ActivityDiamondBackgroundColor #F2F2F2
+
+hide empty members
+skinparam classAttributeIconSize 0
+skinparam nodesep 25
+skinparam ranksep 45
+
+class App <<QMainWindow>> {
+  mixins: Reading, Highlights, Search,
+  DictPopup, Toc, Focus
+  --
+  - renderer, player, view
+  - _timeline, _read_gen
+  - current_page, current_chunk_idx
+  --
+  + _read_loop(gen) <<async>>
+  + _toggle_play()
+  + _show_page(n)
+}
+
+class PDFRenderer {
+  - _doc, _lock : RLock
+  - _cache, _words_cache
+  + total, page_lengths
+  --
+  + render_raw(n, escala)
+  + text_for_page(n)
+  + word_rects(n)
+  + search_text(n, texto)
+  + get_toc()
+}
+
+class PageView <<QGraphicsView>> {
+  cena em pontos PDF
+  --
+  + show_page(renderer, n)
+  + set_chunk_highlights()
+  + set_word_highlights()
+  + follow(rect)
+}
+
+class BookTimeline {
+  - _cum, _samples
+  --
+  + total_seconds
+  + locate(segundos)
+  + observe(chars, seg)
+}
+
+class Player {
+  - _volume, _paused
+  --
+  + play() / pause()
+  + get_pos() / is_busy()
+}
+
+class GenerationGuard {
+  - _gen, _lock
+  --
+  + next() / invalidate()
+  + is_current(token)
+}
+
+package "core — funções" {
+  class "word_sync" as WS {
+    + word_bboxes(...)
+    + match_forward(...)
+    + merge_rects_by_line()
+  }
+  class "text" as TX {
+    + split_sentences()
+    + build_chunks()
+  }
+  class "tts" as TTS {
+    + speak(texto, voz, vel)
+    + speech_end(marcações)
+  }
+  WS -[hidden]down- TX
+  TX -[hidden]down- TTS
+}
+
+App --> PDFRenderer
+App --> PageView
+App --> BookTimeline
+App --> Player
+App --> GenerationGuard
+App ..> WS
+PageView ..> PDFRenderer
+@enduml

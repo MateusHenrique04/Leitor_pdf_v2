@@ -1,0 +1,67 @@
+@startuml
+
+skinparam dpi 300
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam defaultFontSize 13
+skinparam ArrowColor #2B2B2B
+skinparam ArrowFontColor #2B2B2B
+skinparam RectangleBorderColor #2B2B2B
+skinparam RectangleBackgroundColor #F2F2F2
+skinparam RectangleFontColor #000000
+skinparam PackageBorderColor #2B2B2B
+skinparam PackageBackgroundColor #FAFAFA
+skinparam ClassBorderColor #2B2B2B
+skinparam ClassBackgroundColor #F2F2F2
+skinparam ClassFontColor #000000
+skinparam ClassAttributeFontColor #000000
+skinparam ActorBorderColor #2B2B2B
+skinparam ActorBackgroundColor #F2F2F2
+skinparam UsecaseBorderColor #2B2B2B
+skinparam UsecaseBackgroundColor #F2F2F2
+skinparam ParticipantBorderColor #2B2B2B
+skinparam ParticipantBackgroundColor #F2F2F2
+skinparam SequenceLifeLineBorderColor #8A8A8A
+skinparam NoteBorderColor #2B2B2B
+skinparam NoteBackgroundColor #FFFDE7
+skinparam ActivityBorderColor #2B2B2B
+skinparam ActivityBackgroundColor #F2F2F2
+skinparam ActivityDiamondBorderColor #2B2B2B
+skinparam ActivityDiamondBackgroundColor #F2F2F2
+
+left to right direction
+actor "Leitor" as L
+actor "Serviços externos" as S
+
+rectangle "Ler Comigo" {
+  usecase "Abrir PDF" as U1
+  usecase "Ouvir narração" as U2
+  usecase "Navegar por trecho\nou página" as U3
+  usecase "Navegar por tempo" as U4
+  usecase "Ajustar voz,\nvelocidade e volume" as U5
+  usecase "Consultar dicionário" as U6
+  usecase "Criar e remover grifo" as U7
+  usecase "Exportar grifos" as U8
+  usecase "Buscar texto" as U9
+  usecase "Ver sumário" as U10
+  usecase "Ativar modo foco" as U11
+  usecase "Ativar modo leitura" as U12
+}
+
+L --> U1
+L --> U2
+L --> U3
+L --> U4
+L --> U5
+L --> U6
+L --> U7
+L --> U8
+L --> U9
+L --> U10
+L --> U11
+L --> U12
+
+U2 --> S
+U6 --> S
+@enduml

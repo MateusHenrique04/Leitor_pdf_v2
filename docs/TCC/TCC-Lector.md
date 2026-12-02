@@ -578,37 +578,7 @@ a interface conhece o núcleo e a persistência, mas nenhum módulo de
 permite que a lógica seja testada sem abrir janela, e é verificada na
 prática: nenhum dos 12 arquivos de teste importa o pacote `ui`.
 
-```
-                    ┌─────────────────────────────┐
-                    │           ui/               │
-                    │        (PySide6 / Qt)       │
-                    │                             │
-                    │  app.py  — janela, estado   │
-                    │  sidebar · page_view        │
-                    │  topbar · transport · theme │
-                    │  reading · dict_popup · toc │
-                    └──────────┬──────────┬───────┘
-                               │          │
-              ┌────────────────┘          └───────────────┐
-              ▼                                           ▼
-   ┌─────────────────────────┐              ┌──────────────────────────┐
-   │        core/            │              │         data/            │
-   │  (lógica sem interface) │              │  (persistência em JSON)  │
-   │                         │              │                          │
-   │  pdf_renderer           │              │  library   · highlights  │
-   │  text · tts · player    │              │  prefs     · history     │
-   │  word_sync · duration   │              │  _jsonio (escrita        │
-   │  dictionary · generation│              │           atômica)       │
-   └───────┬─────────┬───────┘              └──────────┬───────────────┘
-           │         │                                 │
-           ▼         ▼                                 ▼
-   ┌───────────┐ ┌─────────────┐              ┌─────────────────┐
-   │ Documento │ │  Serviços   │              │ Arquivos JSON   │
-   │   PDF     │ │  externos   │              │ no disco local  │
-   │ (local)   │ │ edge-tts /  │              │                 │
-   │           │ │ dicionários │              │                 │
-   └───────────┘ └─────────────┘              └─────────────────┘
-```
+![Arquitetura geral da solucao](imagens/fig01-arquitetura.png)
 
 *Figura 1 — Arquitetura geral da solução. Fonte: elaborado pelos autores.*
 
@@ -678,31 +648,7 @@ uso concorrente.
 
 ## 11.1 Diagrama de casos de uso
 
-```
-                            ┌──────────────────────────────────────┐
-                            │              LER COMIGO              │
-                            │                                      │
-                            │   ( Abrir PDF )                      │
-                            │   ( Ouvir narração )                 │
-   ┌────────┐               │   ( Navegar por trecho/página )      │
-   │        │───────────────│   ( Navegar por tempo )              │
-   │ Leitor │               │   ( Ajustar voz/velocidade/volume )  │
-   │        │               │   ( Consultar dicionário ) ──────────┼──┐
-   └────────┘               │   ( Criar/remover grifo )            │  │
-        │                   │   ( Exportar grifos )                │  │
-        │                   │   ( Buscar texto )                   │  │
-        │                   │   ( Ver sumário )                    │  │
-        │                   │   ( Ativar modo foco )               │  │
-        │                   │   ( Ativar modo leitura )            │  │
-        │                   │                                      │  │
-        │                   │   ( Ouvir narração ) ────────────────┼──┼──┐
-        │                   └──────────────────────────────────────┘  │  │
-        │                                                             │  │
-        │                                     ┌───────────────────────▼──▼────┐
-        └─────────────────────────────────────│  Serviços externos            │
-                                              │  (síntese de voz, dicionários)│
-                                              └───────────────────────────────┘
-```
+![Casos de uso](imagens/fig02-casos-de-uso.png)
 
 *Figura 2 — Casos de uso. Fonte: elaborado pelos autores.*
 
@@ -716,64 +662,7 @@ uso concorrente.
 
 ## 11.2 Diagrama de classes
 
-```
-┌──────────────────────────┐        ┌───────────────────────────┐
-│       PDFRenderer        │        │      BookTimeline         │
-├──────────────────────────┤        ├───────────────────────────┤
-│ - _doc, _lock            │        │ - _cum: list[int]         │
-│ - _cache (LRU páginas)   │        │ - _samples: deque         │
-│ - _words_cache           │        │ + speed_pct               │
-│ - _skip (cabeç./rodapés) │        ├───────────────────────────┤
-│ + total, page_lengths    │        │ + total_seconds           │
-├──────────────────────────┤        │ + seconds_at(pág, fração) │
-│ + render_page(n)         │        │ + locate(segundos)        │
-│ + text_for_page(n)       │        │ + observe(chars, seg)     │
-│ + word_rects(n)          │        └───────────────────────────┘
-│ + search_text(n, texto)  │                    ▲
-│ + text_in_rect(...)      │                    │ usa
-│ + word_at(n, x, y)       │                    │
-│ + get_toc()              │        ┌───────────┴───────────────┐
-│ + prefetch(n) / close()  │        │           App             │
-└──────────────────────────┘        │  (SidebarMixin, Viewer-   │
-            ▲                       │   Mixin, ControlsMixin,   │
-            │ usa                   │   RightPanelMixin,        │
-            │                       │   HighlightsMixin,        │
-┌───────────┴──────────────┐        │   DictPopupMixin,         │
-│    core.word_sync        │        │   TocMixin, FocusMixin)   │
-│      (funções)           │◄───────┤                           │
-├──────────────────────────┤  usa   ├───────────────────────────┤
-│ + word_bboxes(palavras,  │        │ - renderer: PDFRenderer   │
-│     timings, cursor)     │        │ - player: Player          │
-│ + match_forward(...)     │        │ - _timeline: BookTimeline │
-│ + anchor_chunk(...)      │        │ - _read_gen: Generation-  │
-│ + merge_rects_by_line()  │        │              Guard        │
-└──────────────────────────┘        │ - current_page            │
-                                    │ - current_chunk_idx       │
-┌──────────────────────────┐        ├───────────────────────────┤
-│         Player           │◄───────┤ + _read_loop(gen) async   │
-├──────────────────────────┤  usa   │ + _toggle_play()          │
-│ - _volume, _paused       │        │ + _on_time_seek(fração)   │
-│ - _offset_seconds        │        │ + _show_page(n)           │
-├──────────────────────────┤        │ + _draw_image(img)        │
-│ + play(data) / pause()   │        └───────────────────────────┘
-│ + unpause() / stop()     │                    │ usa
-│ + get_pos() / is_busy()  │                    ▼
-└──────────────────────────┘        ┌───────────────────────────┐
-                                    │     GenerationGuard       │
-┌──────────────────────────┐        ├───────────────────────────┤
-│   core.text (funções)    │        │ - _gen: int, _lock        │
-├──────────────────────────┤        ├───────────────────────────┤
-│ + split_sentences(texto) │        │ + next() / invalidate()   │
-│ + build_chunks(texto)    │        │ + is_current(token)       │
-└──────────────────────────┘        └───────────────────────────┘
-
-┌──────────────────────────┐
-│    core.tts (funções)    │
-├──────────────────────────┤
-│ + speak(texto, voz, vel) │  → (bytes MP3, marcações temporais)
-│ + speech_end(timings)    │  → instante em que a fala termina
-└──────────────────────────┘
-```
+![Diagrama de classes](imagens/fig03-classes.png)
 
 *Figura 3 — Diagrama de classes (simplificado). Fonte: elaborado pelos autores.*
 
@@ -782,80 +671,13 @@ uso concorrente.
 O diagrama abaixo representa o ciclo de um trecho, que é a operação
 central do sistema.
 
-```
-Usuário    App/_read_loop   core.text   core.tts   PDFRenderer  word_sync   Player
-   │             │              │           │           │           │          │
-   │──reproduzir→│              │           │           │           │          │
-   │             │──text_for_page(n)────────────────────→│           │          │
-   │             │←─ texto com 1 parágrafo por linha ────│           │          │
-   │             │──build_chunks(texto)────→│            │           │          │
-   │             │←─ trechos de ~240 car. ──│            │           │          │
-   │             │                          │            │           │          │
-   │             │──speak(trecho[i])───────────────→│    │           │          │
-   │             │  (assíncrono; já dispara trecho[i+1]) │           │          │
-   │             │←── MP3 + marcações por palavra ──│    │           │          │
-   │             │                                       │           │          │
-   │             │──word_rects(n)───────────────────────→│           │          │
-   │             │←── palavras com retângulos (cache) ───│           │          │
-   │             │──word_bboxes(palavras, marcações, cursor)────────→│          │
-   │             │←── [(início, fim, retângulo)] + novo cursor ──────│          │
-   │             │                                                   │          │
-   │             │──desenha o trecho inteiro (fundo tênue)──────────────────────→│
-   │             │──play(MP3)──────────────────────────────────────────────────→│
-   │             │                                                   │          │
-   │             │  laço a cada 30 ms enquanto houver fala:           │          │
-   │             │──get_pos()──────────────────────────────────────────────────→│
-   │             │←─ posição corrente ─────────────────────────────────────────│
-   │←─ destaque da palavra + rolagem automática ─┐                   │          │
-   │             │  interrompe em speech_end(marcações)               │          │
-   │             │  pausa deliberada de 0,05 s                        │          │
-   │             │  próximo trecho                                    │          │
-```
+![Sequencia do laco de leitura](imagens/fig04-sequencia.png)
 
 *Figura 4 — Sequência do laço de leitura de um trecho. Fonte: elaborado pelos autores.*
 
 ## 11.4 Fluxograma — preparação do texto para a narração
 
-```
-            ┌─────────────────────────┐
-            │  Página n do documento  │
-            └────────────┬────────────┘
-                         ▼
-            ┌─────────────────────────────────────┐
-            │ Extrair BLOCOS de texto (PyMuPDF)   │
-            │ — não linhas soltas                 │
-            └────────────┬────────────────────────┘
-                         ▼
-            ┌─────────────────────────────────────┐
-            │ Para cada bloco:                    │
-            │  • remover hifenização de fim de    │
-            │    linha                            │
-            │  • descartar cabeçalho/rodapé       │
-            │    repetido (dígitos mascarados)    │
-            │  • descartar número de página solto │
-            │  • juntar as linhas com espaço      │
-            └────────────┬────────────────────────┘
-                         ▼
-            ┌─────────────────────────────────────┐
-            │ Texto com UM PARÁGRAFO por linha    │
-            └────────────┬────────────────────────┘
-                         ▼
-            ┌─────────────────────────────────────┐
-            │ Dividir em frases, preservando:     │
-            │  abreviações · decimais · reticências│
-            └────────────┬────────────────────────┘
-                         ▼
-            ┌─────────────────────────────────────┐
-            │ Agrupar frases do MESMO parágrafo   │
-            │ até ~240 caracteres                 │
-            │ (frase longa demais é cortada em    │
-            │  ponto de oração)                   │
-            └────────────┬────────────────────────┘
-                         ▼
-            ┌─────────────────────────────────────┐
-            │ Trechos enviados ao sintetizador    │
-            └─────────────────────────────────────┘
-```
+![Preparacao do texto](imagens/fig05-preparacao-texto.png)
 
 *Figura 5 — Preparação do texto. Fonte: elaborado pelos autores.*
 
@@ -878,31 +700,7 @@ parcialmente escrito. Arquivo corrompido é preservado com extensão
 
 ## 12.1 Modelo conceitual
 
-```
-   ┌───────────────┐              ┌────────────────┐
-   │     LIVRO     │ 1          N │     GRIFO      │
-   │               │──────────────│                │
-   │ caminho (PK)  │   possui     │ id (UUID, PK)  │
-   │ última página │              │ página         │
-   │ último trecho │              │ x0, y0, x1, y1 │
-   │ total páginas │              │ cor, opacidade │
-   │ concluído     │              └────────────────┘
-   └───────┬───────┘
-           │ 1
-           │ gera
-           │ N
-   ┌───────▼───────────┐          ┌────────────────────┐
-   │      SESSÃO       │          │    PREFERÊNCIA     │
-   │                   │          │   (registro único) │
-   │ início            │          │ voz, velocidade    │
-   │ duração           │          │ volume, zoom       │
-   │ segundos          │          │ modo de ajuste     │
-   │ livro             │          │ rolagem automática │
-   └───────────────────┘          │ cor de grifo       │
-                                  │ seções do painel   │
-                                  │ modo leitura       │
-                                  └────────────────────┘
-```
+![Modelo conceitual dos dados](imagens/fig06-modelo-dados.png)
 
 *Figura 6 — Modelo conceitual dos dados persistidos. Fonte: elaborado pelos autores.*
 
@@ -973,25 +771,7 @@ progresso por livro. Ao centro, o visualizador: barra superior com
 título, controles de ampliação e número da página; a página renderizada;
 e, abaixo, a barra de transporte. À direita, o painel de ajustes.
 
-```
-┌──────────┬───────────────────────────────────────┬──────────────┐
-│LER COMIGO│ Título do livro   − 100% +  LARGURA ⛶ │ VOZ          │
-│          │                           PÁG. 19/577 │  [Alvaro ▾]  │
-│ + Abrir  ├───────────────────────────────────────┤ VELOCIDADE   │
-│   PDF    │                                       │ 0.5 0.75 [1×]│
-│          │   A palavra narrada aparece aqui       │ 1.25 1.5  2× │
-│ Lendo    │   destacada sobre a página, enquanto   │ VOLUME       │
-│ Lidos    │   o áudio avança.                     │  ▬▬▬▬▬ 100%  │
-│          │                                       │              │
-│ [livro 1]│                                       │ ▾ GRIFOS     │
-│  ▬▬▬ 21% │                                       │ ▸ ESTE LIVRO │
-│          │                                       │ ▸ MODO FOCO  │
-│          ├───────────────────────────────────────┤              │
-│          │  19:48 ──●───────────── ~12:57:18     │              │
-│          │      ⏮   ◂    ▶    ▸   ⏭              │              │
-│          │   auto-scroll ON   sessão 00:00:26    │              │
-└──────────┴───────────────────────────────────────┴──────────────┘
-```
+![Organizacao da interface](imagens/fig07-interface.png)
 
 *Figura 7 — Organização da interface. Fonte: elaborado pelos autores.*
 
@@ -1993,6 +1773,7 @@ atividades de ambos.
 1. A norma bibliográfica adotada pelo curso. As referências da seção 24
    seguem a ABNT NBR 6023; se o regulamento exigir outra norma, a
    formatação precisa ser ajustada.
-2. Se o regulamento exige diagramas vetoriais. As Figuras 1 a 7 estão em
-   arte ASCII, legíveis em qualquer meio, mas não são vetoriais. As
-   capturas de tela da aplicação (Figuras 8 a 11) são imagens.
+2. O formato exigido para os diagramas. As Figuras 1 a 7 foram geradas a
+   partir de fontes PlantUML e entram no documento em PNG de 300 dpi; as
+   mesmas fontes produzem versões vetoriais em SVG, disponíveis em
+   `docs/TCC/diagramas/svg/`, caso o regulamento as exija.
