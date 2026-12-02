@@ -76,12 +76,13 @@ adb exec-out screencap -p > tela.png
 
 Verifique antes se há aceleração: `emulator -accel-check`.
 
-## Pendência conhecida
+## Sobre o nome
 
-O rótulo do aplicativo ainda é **"Lector"**, o nome anterior do projeto.
-A renomeação para "Ler Comigo" foi feita na versão desktop e o Android
-não acompanhou. O nome está escrito direto no manifesto —
-`app/src/main/AndroidManifest.xml`, linha 13, `android:label="Lector"` —
-e não num recurso de `strings.xml`, então é lá que se corrige. O pacote
-continua `com.lector.app`; trocá-lo é outra mudança, bem maior, porque
-afeta a identidade da instalação no aparelho.
+O aplicativo se chama **Ler Comigo**, definido em `app_name` no arquivo
+`app/src/main/res/values/strings.xml` — fonte única, usada tanto pelo
+`android:label` do manifesto quanto pelo título da tela de biblioteca.
+
+O pacote continua `com.lector.app`, e as classes `LectorDatabase` e
+`LectorPrefs` mantêm o nome antigo. São identificadores internos, que não
+aparecem para o usuário; trocar o pacote mudaria a identidade da
+instalação no aparelho e exigiria desinstalar a versão anterior.

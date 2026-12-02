@@ -452,25 +452,27 @@ def construir():
           "•  O índice de narração do livro inteiro é\n"
           "    montado na primeira abertura — 506\n"
           "    trechos em 24,5 s, nas 64 páginas\n\n"
-          "•  Vive em branch separada: é outra stack,\n"
-          "    não integrada à versão desktop\n\n"
-          "Não faz parte do escopo medido neste\n"
-          "trabalho — aparece como trabalho futuro.",
+          "•  Vive em branch separada: é outro\n"
+          "    projeto de compilação, Kotlin e Gradle\n\n"
+          "Consta do TCC nas seções 10.4, 13.5,\n"
+          "14.7, 16.3 e 17.6.",
           tam=14, espaco=1.3)
     notas(s, "SLIDE DE RESERVA — só abrir se a banca perguntar sobre mobile.\n\n"
              "Capturas reais do app rodando em emulador Android 14.\n\n"
              "O QUE PODE DIZER:\n"
-             "O port em Kotlin já compila e roda. Abre o PDF pelo seletor do\n"
+             "O port em Kotlin compila e roda. Abre o PDF pelo seletor do\n"
              "sistema, renderiza a página e monta o índice de narração do livro\n"
              "inteiro — 506 trechos em 24,5 segundos nas 64 páginas do Descartes.\n"
-             "A lógica de texto foi portada do Python junto com os testes.\n\n"
-             "SEJA HONESTO SOBRE O ESCOPO: a versão Android NÃO está medida neste\n"
-             "TCC. O documento descreve a aplicação desktop. Se a banca perguntar\n"
-             "por resultados do mobile, a resposta é que ainda não há — está em\n"
-             "desenvolvimento e consta como trabalho futuro.\n\n"
-             "CUIDADO: o app mobile ainda se chama 'Lector', o nome antigo.\n"
-             "Se perguntarem, diga que a renomeação para Ler Comigo foi feita no\n"
-             "desktop e o mobile ainda não acompanhou.")
+             "São 5.784 linhas de Kotlin e 314 testes unitários. A lógica de\n"
+             "texto foi portada do Python junto com os testes que a validavam.\n\n"
+             "ONDE ESTÁ NO DOCUMENTO: arquitetura na 10.4, telas na 13.5, como\n"
+             "foi feito na 14.7, testes na 16.3, resultados na 17.6.\n\n"
+             "SE PERGUNTAREM POR FLUIDEZ OU ACERTO DO DESTAQUE NO MOBILE: não\n"
+             "há esses números, e a seção 20 declara isso. A versão Android está\n"
+             "menos validada que a desktop — 2 dos 314 testes falham, os testes\n"
+             "instrumentados não rodam a cada alteração e a integração contínua\n"
+             "cobre só o desktop. Responda apontando a seção 20: está escrito lá,\n"
+             "não foi omitido.")
 
     SAIDA.parent.mkdir(parents=True, exist_ok=True)
     prs.save(SAIDA)
