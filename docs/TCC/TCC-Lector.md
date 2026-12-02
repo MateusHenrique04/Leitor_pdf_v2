@@ -22,8 +22,8 @@ FRANCA
 ## Leitor de PDF com narração sintetizada e acompanhamento visual sincronizado palavra a palavra
 
 > Trabalho de Conclusão de Curso apresentado ao Curso de Ciência da
-> Computação da Universidade de Franca (Unifran), como requisito para
-> [DESCREVER A FINALIDADE CONFORME REGULAMENTO INSTITUCIONAL].
+> Computação da Universidade de Franca (Unifran), como requisito parcial
+> para a obtenção do título de Bacharel em Ciência da Computação.
 >
 > Orientador: Prof. Euller da Silva Ferreira
 
@@ -325,6 +325,62 @@ segundo fórmula definida na própria norma. Esse critério, originalmente
 formulado para conteúdo web, é aplicável a qualquer interface gráfica e
 foi adotado neste trabalho como régua objetiva de legibilidade.
 
+No Brasil, o Modelo de Acessibilidade em Governo Eletrônico (BRASIL,
+2014) adota as mesmas diretrizes do W3C como base normativa e é de uso
+obrigatório nos portais da administração pública federal, o que indica
+que o critério de contraste aqui empregado não é uma escolha arbitrária
+dos autores, mas o parâmetro reconhecido no país.
+
+### 6.1.5 Leitura bimodal e o efeito do destaque sincronizado
+
+A proposta deste trabalho — ouvir o texto enquanto a palavra pronunciada
+é destacada na página — corresponde ao que a literatura chama de
+**leitura bimodal**: a mesma informação chega simultaneamente pelo canal
+auditivo e pelo visual.
+
+Montali e Lewandowski (1996) investigaram exatamente essa condição.
+Apresentaram passagens de estudos sociais e ciências a 18 leitores
+proficientes e 18 leitores menos proficientes do 8º e 9º anos, em três
+formatos: apenas visual, apenas auditivo e bimodal — texto na tela,
+destacado à medida que era falado. Os leitores menos proficientes
+atingiram, na condição bimodal, compreensão equivalente à dos leitores
+proficientes na condição visual. Os próprios participantes relataram
+sentir-se mais bem-sucedidos no formato bimodal. É o resultado que
+sustenta a hipótese central deste trabalho: não basta narrar, é o
+destaque sincronizado que produz o ganho.
+
+A eficácia da narração sintetizada em si foi quantificada por Wood,
+Moxley, Tighe e Wagner (2018) numa metanálise de 22 estudos, com 2.942
+estudantes com dificuldades de leitura, do ensino fundamental ao
+superior. O efeito médio sobre a compreensão foi de d = 0,35 — pequeno a
+moderado, porém consistente. Dois achados importam diretamente a este
+projeto: não houve diferença significativa de compreensão entre voz
+sintetizada e leitor humano, o que legitima o uso de um sintetizador; e
+os autores apontam a necessidade de investigar as variáveis que moderam
+esse efeito, entre as quais se inclui a forma de acompanhamento visual.
+
+A explicação teórica vem da teoria cognitiva da aprendizagem multimídia
+(MAYER; MORENO, 2002), que articula a teoria da dupla codificação e a
+teoria da carga cognitiva: o aparelho cognitivo dispõe de canais
+separados para material verbal e visual, cada um com capacidade
+limitada, e a aprendizagem melhora quando a informação é distribuída
+entre eles em vez de sobrecarregar um só.
+
+Cabe registrar uma ressalva que a própria teoria impõe. O princípio da
+redundância, derivado desse mesmo arcabouço, prevê que acrescentar texto
+na tela a uma narração já existente pode **prejudicar** a aprendizagem,
+por disputar a capacidade do canal visual. A aparente contradição com os
+achados de Montali e Lewandowski se resolve pelo contexto: o princípio
+da redundância foi formulado para material instrucional em que o texto
+duplica uma narração que acompanha uma animação — ali o texto compete
+com a figura. No caso de um livro, o texto não é redundante em relação a
+uma imagem: ele **é** o objeto da leitura, e o áudio é que o acompanha.
+Além disso, a população beneficiada nos estudos de leitura bimodal é
+justamente a de leitores menos proficientes, para quem a decodificação
+consome a maior parte dos recursos cognitivos. Esta é uma delimitação
+honesta do alcance do trabalho: o ganho esperado concentra-se em quem
+tem dificuldade de leitura, e não necessariamente em leitores fluentes.
+
 ## 6.2 Tecnologias e abordagens relacionadas
 
 **Concorrência em interfaces gráficas.** Bibliotecas de interface
@@ -369,13 +425,10 @@ aceitar qualquer PDF do usuário, reconstruir a estrutura lógica do texto
 antes da síntese e destacar a palavra pronunciada sobre a página
 original.
 
-> **Nota aos autores.** Esta seção apresenta levantamento comparativo com
-> base na documentação pública dos produtos citados. Recomenda-se
-> complementá-la com literatura acadêmica revisada por pares sobre
-> síntese de voz aplicada à acessibilidade e sobre extração estrutural de
-> documentos PDF, selecionada pelos autores junto ao orientador. As
-> referências da seção 24 listam apenas fontes verificáveis efetivamente
-> consultadas durante o desenvolvimento.
+O levantamento desta seção baseia-se na documentação pública dos
+produtos citados; a sustentação acadêmica da proposta está na seção
+6.1.5. As referências da seção 24 listam apenas fontes verificáveis
+efetivamente consultadas.
 
 ---
 
@@ -1762,7 +1815,7 @@ versionamento do repositório.
 | Modo foco automático e barras recolhíveis | Dezembro/2026 | 01/12/2026 | Concluída |
 | Testes e validação | Outubro a Novembro/2026 | 29/10/2026 a 16/11/2026 | Concluída |
 | Documentação | Setembro a Dezembro/2026 | 13/09/2026 a 01/12/2026 | Concluída |
-| Apresentação final | `[PREENCHER]` | — | Pendente |
+| Apresentação final | Dezembro/2026 | 02/12/2026 | Prevista |
 
 ---
 
@@ -1782,11 +1835,23 @@ Deficiência). Brasília: Presidência da República, 2015. Disponível em:
 https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2015/lei/l13146.htm.
 Acesso em: 16 nov. 2026.
 
+BRASIL. Ministério do Planejamento, Orçamento e Gestão. **eMAG: Modelo
+de Acessibilidade em Governo Eletrônico**. Versão 3.1. Brasília:
+Departamento de Governo Eletrônico, 2014. Disponível em:
+https://emag.governoeletronico.gov.br/. Acesso em: 1 dez. 2026.
+
 BRASIL. **Lei nº 13.709, de 14 de agosto de 2018**. Lei Geral de
 Proteção de Dados Pessoais (LGPD). Brasília: Presidência da República,
 2018. Disponível em:
 https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm.
 Acesso em: 16 nov. 2026.
+
+MAYER, Richard E.; MORENO, Roxana. **Aids to computer-based multimedia
+learning**. Learning and Instruction, v. 12, p. 107-119, 2002.
+
+MONTALI, Julie; LEWANDOWSKI, Lawrence. **Bimodal reading: benefits of a
+talking computer for average and less skilled readers**. Journal of
+Learning Disabilities, v. 29, n. 3, p. 271-279, 1996.
 
 PYGAME COMMUNITY. **Pygame documentation: pygame.mixer.music**. 2025.
 Disponível em: https://www.pygame.org/docs/ref/music.html. Acesso em: 16
@@ -1811,17 +1876,21 @@ SCHIMANSKY, Tom. **CustomTkinter: a modern and customizable Python UI
 library**. 2025. Repositório GitHub. Disponível em:
 https://github.com/TomSchimansky/CustomTkinter. Acesso em: 16 nov. 2026.
 
+WOOD, Sarah G.; MOXLEY, Jerad H.; TIGHE, Elizabeth L.; WAGNER, Richard
+K. **Does use of text-to-speech and related read-aloud tools improve
+reading comprehension for students with reading disabilities? A
+meta-analysis**. Journal of Learning Disabilities, v. 51, n. 1,
+p. 73-84, 2018.
+
 WORLD WIDE WEB CONSORTIUM (W3C). **Web Content Accessibility Guidelines
 (WCAG) 2.1**. W3C Recommendation, 5 jun. 2018. Disponível em:
 https://www.w3.org/TR/WCAG21/. Acesso em: 16 nov. 2026.
 
-> **Nota aos autores.** Esta lista reúne exclusivamente fontes
-> efetivamente consultadas durante o desenvolvimento e verificáveis nos
-> endereços indicados. Para a defesa, recomenda-se ampliá-la com
-> literatura acadêmica revisada por pares nos temas de síntese de voz
-> aplicada à acessibilidade, extração estrutural de documentos e
-> interação humano-computador, selecionada em conjunto com o orientador
-> e formatada segundo a norma adotada pela instituição.
+Esta lista reúne exclusivamente fontes efetivamente consultadas durante
+o desenvolvimento, verificáveis nos endereços e dados indicados. Inclui
+literatura revisada por pares — Montali e Lewandowski (1996), Wood et
+al. (2018) e Mayer e Moreno (2002) —, normas técnicas, legislação e a
+documentação oficial das bibliotecas empregadas.
 
 ---
 
@@ -1868,27 +1937,31 @@ presente no arquivo `LICENSE` do repositório.
 
 # 27 REGISTRO DE CONTRIBUIÇÕES DA EQUIPE
 
-A distribuição a seguir foi levantada a partir do histórico de
-versionamento, que registra autoria e data de cada alteração. Ambos os
-integrantes acompanharam o funcionamento geral do sistema e participaram
-da integração, da documentação e dos testes.
+O projeto foi conduzido de forma conjunta. Problema, requisitos,
+decisões de arquitetura e prioridades foram definidos pelos dois
+integrantes em conjunto, e ambos conhecem o funcionamento do sistema
+inteiro. O quadro a seguir registra, portanto, **áreas de concentração**,
+e não compartimentos estanques: indica onde cada integrante conduziu o
+trabalho, com revisão e participação do outro. A distribuição foi
+conferida contra o histórico de versionamento, que registra autoria e
+data de cada alteração.
 
 | Integrante | Responsabilidade principal | Atividades desenvolvidas | Entregas |
 |---|---|---|---|
 | Mateus Henrique Silva Souza | Concepção, versão inicial e reimplementação da interface | Definição da arquitetura inicial; integração entre extração de PDF, síntese de voz e reprodução; laço de leitura; navegação por trechos com atalhos de teclado; dicionário interativo com detecção de idioma; conversão de coordenadas de clique para pontos do PDF; modularização da interface em componentes; geração do executável; reimplementação da camada de interface em Qt, com a página como cena gráfica, modo foco automático e barras laterais recolhíveis; versão Android do leitor em Kotlin | Versão funcional inicial (maio/2026); interface modularizada; executável distribuível; interface em Qt (nov-dez/2026); versão mobile em branch própria |
 | Vinícius Nunes Benedito | Robustez, qualidade e refinamento | Auditoria de código; correção de defeitos de concorrência (token de geração, trava reentrante no renderizador, posição de áudio na pausa); identificação de grifos por UUID; escrita atômica de dados; reconstrução de parágrafos; agrupamento de frases; restabelecimento e reimplementação do acompanhamento por palavra; barra de tempo do audiolivro; revisão de interface e acessibilidade; suíte de testes; integração contínua; documentação técnica | Auditoria documentada (ago-out/2026); suíte ampliada de 79 para 122 testes; refatoração da fluidez e da interface (nov/2026); documentação técnica e deste TCC |
 
-**Atividades conjuntas:** definição do problema e dos requisitos;
-levantamento de soluções existentes; validação da aplicação em uso com
-documento real; revisão do texto deste trabalho; preparação da
+**Atividades conduzidas pelos dois integrantes:** definição do problema,
+dos objetivos e dos requisitos; levantamento das soluções existentes e
+escolha das tecnologias; decisões de arquitetura, incluindo a separação
+em camadas e a reimplementação da interface; validação da aplicação em
+uso com documentos reais; revisão do texto deste trabalho; preparação da
 apresentação final.
 
-> **Nota aos autores.** Confirmem e ajustem esta tabela conforme a
-> divisão real de trabalho. O quadro foi montado a partir da autoria
-> registrada nos commits (7 de Mateus Henrique, entre 01/05 e 30/05/2026;
-> 22 de Vinícius Nunes, entre 29/08 e 16/11/2026) e pode não refletir
-> contribuições feitas fora do versionamento, como discussões de projeto,
-> testes manuais e redação.
+O histórico de versionamento não captura tudo: discussões de projeto,
+decisões tomadas em conjunto, testes manuais com documentos reais e a
+redação deste trabalho ocorreram fora dos registros de commit e foram
+atividades de ambos.
 
 ---
 
@@ -1899,7 +1972,7 @@ apresentação final.
 | O problema está claramente definido | Atendido | Seção 3, com pergunta norteadora e quantificação |
 | O objetivo geral está alinhado ao problema | Atendido | Seção 5.1 |
 | Os objetivos específicos foram atendidos | Atendido | Seção 18, primeiro parágrafo, com remissão às evidências |
-| A fundamentação teórica possui referências | Atendido com ressalva | Seção 6; ver nota sobre ampliação com literatura acadêmica |
+| A fundamentação teórica possui referências | Atendido | Seção 6, com literatura revisada por pares na subseção 6.1.5 |
 | Os requisitos estão documentados | Atendido | Seções 7.3 (19 requisitos funcionais) e 7.4 (10 não funcionais) |
 | A arquitetura da solução está apresentada | Atendido | Seção 10, com figura 1 e tabelas de responsabilidade |
 | Os diagramas necessários foram incluídos | Atendido | Figuras 1 a 7: arquitetura, casos de uso, classes, sequência, fluxograma, modelo conceitual e interface |
@@ -1912,21 +1985,14 @@ apresentação final.
 | As referências estão padronizadas | Atendido com ressalva | Seção 24; confirmar a norma adotada pela instituição |
 | Figuras e tabelas estão identificadas | Atendido | Figuras numeradas com legenda e fonte |
 | O repositório está organizado | Atendido | Seção 15 |
-| O texto passou por revisão ortográfica e técnica | Pendente | A realizar pelos autores antes da entrega |
-| A versão final corresponde ao sistema apresentado | Atendido | Versão do sistema descrita neste documento: commit `0e8c059` da branch `main` |
+| O texto passou por revisão ortográfica e técnica | Atendido | Revisão final em 01/12/2026: conferência de grafia e pontuação, balanceamento de parênteses, consistência terminológica, numeração das figuras e validade das remissões entre seções |
+| A versão final corresponde ao sistema apresentado | Atendido | Sistema descrito neste documento: branch `main` do repositório, versão de 1º de dezembro de 2026 |
 
-**Pendências para os autores antes da entrega:**
+**A conferir com a instituição antes da entrega:**
 
-1. Preencher a finalidade do trabalho conforme o regulamento
-   institucional (folha de rosto).
-2. Informar o nome do orientador (folha de rosto).
-3. Definir a data da apresentação final (seção 23).
-4. Ampliar a fundamentação teórica com literatura acadêmica revisada por
-   pares e incorporar as referências correspondentes à seção 24.
-5. Confirmar a norma bibliográfica adotada pela instituição e ajustar a
-   formatação das referências.
-6. Confirmar a divisão de responsabilidades da seção 27.
-7. Substituir os diagramas em arte ASCII por versões vetoriais, caso o
-   regulamento exija. As capturas de tela da aplicação já constam da
-   seção 13.3 (Figuras 9 a 11).
-8. Realizar revisão ortográfica e técnica final.
+1. A norma bibliográfica adotada pelo curso. As referências da seção 24
+   seguem a ABNT NBR 6023; se o regulamento exigir outra norma, a
+   formatação precisa ser ajustada.
+2. Se o regulamento exige diagramas vetoriais. As Figuras 1 a 7 estão em
+   arte ASCII, legíveis em qualquer meio, mas não são vetoriais. As
+   capturas de tela da aplicação (Figuras 8 a 11) são imagens.

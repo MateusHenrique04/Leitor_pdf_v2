@@ -28,15 +28,15 @@ CAPA = {
     "instituicao": "UNIVERSIDADE DE FRANCA (UNIFRAN)",
     "curso": "CIÊNCIA DA COMPUTAÇÃO",
     "autores": ["MATEUS HENRIQUE SILVA SOUZA", "VINÍCIUS NUNES BENEDITO"],
-    "titulo": "LECTOR",
+    "titulo": "LER COMIGO",
     "subtitulo": ("Leitor de PDF com narração sintetizada e acompanhamento "
                   "visual sincronizado palavra a palavra"),
     "cidade": "FRANCA",
     "ano": "2026",
     "natureza": ("Trabalho de Conclusão de Curso apresentado ao Curso de "
                  "Ciência da Computação da Universidade de Franca (Unifran), "
-                 "como requisito para [DESCREVER A FINALIDADE CONFORME "
-                 "REGULAMENTO INSTITUCIONAL]."),
+                 "como requisito parcial para a obtenção do título de "
+                 "Bacharel em Ciência da Computação."),
     "orientador": "Orientador: Prof. Euller da Silva Ferreira",
 }
 
