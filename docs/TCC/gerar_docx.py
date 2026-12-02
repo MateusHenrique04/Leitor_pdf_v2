@@ -75,6 +75,9 @@ def configurar(doc: Document):
         est.paragraph_format.space_after = Pt(12)
         est.paragraph_format.line_spacing = 1.5
         est.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        # Titulo no pe da pagina, com o texto na folha seguinte, e um
+        # dos defeitos mais feios de documento impresso.
+        est.paragraph_format.keep_with_next = True
 
 
 def centrado(doc, texto, *, tam=CORPO_PT, negrito=False):
@@ -160,6 +163,9 @@ def sumario_automatico(doc, secoes):
     linhas_vazias(doc, 1)
     p = doc.add_paragraph()
     p.paragraph_format.line_spacing = 1.5
+    # A reserva sao 28 linhas curtas. Justificado, o Word esticaria cada
+    # uma de margem a margem e o sumario ficaria com rios de espaco.
+    p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
     fld = OxmlElement("w:fldSimple")
     fld.set(qn("w:instr"), r'TOC \o "1-3" \h \z \u')
     run = OxmlElement("w:r")
@@ -218,23 +224,50 @@ def encaixar(caminho: Path) -> tuple[Cm, Cm]:
     return Cm(px_l * escala), Cm(px_a * escala)
 
 
+def _repetir_cabecalho(linha):
+    """Marca a linha como cabeçalho, para o Word repeti-la a cada página.
+
+    Sem isto, uma tabela que atravessa a quebra de página continua na
+    folha seguinte direto nos dados: o leitor vê colunas sem saber o que
+    são. Era o defeito mais visível da versão impressa.
+    """
+    trPr = linha._tr.get_or_add_trPr()
+    marca = OxmlElement("w:tblHeader")
+    marca.set(qn("w:val"), "true")
+    trPr.append(marca)
+
+
+def _nao_partir(linha):
+    """Impede que uma linha alta seja cortada ao meio pela quebra."""
+    trPr = linha._tr.get_or_add_trPr()
+    trPr.append(OxmlElement("w:cantSplit"))
+
+
 def add_tabela(doc, linhas):
     cabecalho = [c.strip() for c in linhas[0].strip("|").split("|")]
     corpo = [[c.strip() for c in ln.strip("|").split("|")] for ln in linhas[2:]]
     t = doc.add_table(rows=1, cols=len(cabecalho))
     t.style = "Table Grid"
     t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _repetir_cabecalho(t.rows[0])
+    _nao_partir(t.rows[0])
     for i, texto in enumerate(cabecalho):
         cel = t.rows[0].cells[i]
         cel.text = ""
         p = cel.paragraphs[0]
         p.paragraph_format.line_spacing = 1.0
         p.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        # Mantem o cabecalho junto da primeira linha de dados. Sem isto,
+        # uma tabela que comeca no pe da folha deixava ali so a faixa do
+        # cabecalho, com os dados todos na pagina seguinte.
+        p.paragraph_format.keep_with_next = True
         r = p.add_run(texto.replace("**", ""))
         r.bold = True
         r.font.size = Pt(10)
     for linha in corpo:
-        cels = t.add_row().cells
+        nova = t.add_row()
+        _nao_partir(nova)
+        cels = nova.cells
         for i, texto in enumerate(linha[:len(cabecalho)]):
             cels[i].text = ""
             p = cels[i].paragraphs[0]
@@ -301,7 +334,11 @@ def converter(doc, markdown: str):
             if caminho.exists():
                 largura, altura = encaixar(caminho)
                 doc.add_picture(str(caminho), width=largura, height=altura)
-                doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+                par = doc.paragraphs[-1]
+                par.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                # A legenda vem logo abaixo no Markdown; sem isto o Word
+                # separa a figura da propria legenda na quebra.
+                par.paragraph_format.keep_with_next = True
             i += 1
             continue
 
@@ -344,9 +381,18 @@ def converter(doc, markdown: str):
             while i < len(linhas) and linhas[i].startswith("   "):
                 bloco.append(linhas[i].strip())
                 i += 1
-            p = doc.add_paragraph(style="List Number")
-            p.paragraph_format.line_spacing = 1.5
-            escrever_inline(p, " ".join(bloco))
+            # Numero literal, vindo do proprio Markdown, em vez do estilo
+            # "List Number" do Word. Aquele estilo compartilha uma unica
+            # sequencia por documento: a lista final da secao 28 saia
+            # numerada 17 e 18, continuando a contagem de listas de
+            # secoes anteriores, e so se via isso no documento impresso.
+            p = doc.add_paragraph()
+            pf = p.paragraph_format
+            pf.line_spacing = 1.5
+            pf.left_indent = Cm(1.0)
+            pf.first_line_indent = Cm(-1.0)
+            pf.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            escrever_inline(p, f"{m.group(1)}. " + " ".join(bloco))
             continue
 
         if re.match(r"^[-*]\s+", ln):

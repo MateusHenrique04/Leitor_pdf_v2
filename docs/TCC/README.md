@@ -10,6 +10,8 @@ modelo institucional (28 seções) a partir do sistema deste repositório.
 | `TCC-Lector.md` | Texto completo. É a **fonte** — edite aqui |
 | `TCC-Lector.docx` | Versão para o Word, gerada a partir do `.md` |
 | `gerar_docx.py` | Converte o `.md` no `.docx` |
+| `TCC-LerComigo.pdf` | **O arquivo que vai para a grafica** |
+| `gerar_pdf.ps1` | Converte o `.docx` no PDF, usando o Word |
 | `imagens/` | Figuras do documento: diagramas (1 a 7) e capturas de tela (8 a 11) |
 | `diagramas/` | Fontes PlantUML dos diagramas e `gerar_diagramas.py` |
 | `diagramas/svg/` | Os mesmos diagramas em vetor, se o regulamento exigir |
@@ -22,6 +24,21 @@ python docs/TCC/diagramas/gerar_diagramas.py
 
 Requer Java e o `plantuml.jar` (ver `JAVA_HOME` e `PLANTUML_JAR` no
 script). Gera PNG em `imagens/` e SVG em `diagramas/svg/`.
+
+## Gerar o PDF para impressao
+
+```powershell
+powershell -ExecutionPolicy Bypass -File docs/TCC/gerar_pdf.ps1
+```
+
+**Feche o Word antes** — com o `.docx` aberto a gravacao falha, e o
+script avisa em vez de travar. A conversao leva alguns minutos: sao 59
+paginas com 11 imagens.
+
+Imprima a partir do **PDF**, nao do `.docx`. No PDF a paginacao esta
+resolvida; o `.docx` depende da fonte e da versao do Word da maquina que
+abrir, e pode repaginar na hora de imprimir. O script tambem atualiza o
+campo do sumario, para o PDF sair com os numeros de pagina reais.
 
 ## Regerar o `.docx` depois de editar o `.md`
 
