@@ -2,14 +2,75 @@
 core/tts.py — gera áudio via edge-tts.
 Para trocar o motor de TTS, edite só este arquivo.
 """
+import hashlib
+import json
 import logging
+import os
 
 import edge_tts
+
+from config import TTS_CACHE_DIR
 
 log = logging.getLogger(__name__)
 
 
+# ── Cache em disco ──────────────────────────────────────────────
+# Cada trecho já narrado fica salvo em TTS_CACHE_DIR (MP3 + timings em
+# JSON), indexado por voz + velocidade + texto. Como os trechos de uma
+# página são sempre os mesmos (core/text.build_chunks é determinístico),
+# um livro pré-narrado (tools/pre_narrar.py) toca sem internet.
+
+def _cache_paths(text: str, voice: str, speed_pct: int) -> tuple[str, str]:
+    key = hashlib.sha256(f"{voice}|{speed_pct}|{text}".encode()).hexdigest()
+    base = os.path.join(TTS_CACHE_DIR, voice, key[:2], key)
+    return base + ".mp3", base + ".json"
+
+
+def _cache_get(text: str, voice: str, speed_pct: int) -> tuple[bytes, list[dict]] | None:
+    mp3, meta = _cache_paths(text, voice, speed_pct)
+    try:
+        with open(mp3, "rb") as f:
+            audio = f.read()
+        with open(meta, encoding="utf-8") as f:
+            timings = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return (audio, timings) if audio else None
+
+
+def _cache_put(text: str, voice: str, speed_pct: int, audio: bytes, timings: list[dict]):
+    mp3, meta = _cache_paths(text, voice, speed_pct)
+    try:
+        os.makedirs(os.path.dirname(mp3), exist_ok=True)
+        # Grava o JSON por último: um par sem JSON é tratado como ausente.
+        with open(mp3 + ".tmp", "wb") as f:
+            f.write(audio)
+        os.replace(mp3 + ".tmp", mp3)
+        with open(meta + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(timings, f, ensure_ascii=False)
+        os.replace(meta + ".tmp", meta)
+    except OSError as e:
+        log.warning("TTS: não foi possível salvar no cache: %s", e)
+
+
 async def speak(text: str, voice: str, speed_pct: int) -> tuple[bytes, list[dict]]:
+    """
+    Igual a _speak_online, mas consulta o cache em disco antes da rede e
+    guarda nele todo áudio gerado com sucesso.
+    """
+    text = text.strip()
+    if not text:
+        return b"", []
+    cached = _cache_get(text, voice, speed_pct)
+    if cached:
+        return cached
+    audio, timings = await _speak_online(text, voice, speed_pct)
+    if audio:
+        _cache_put(text, voice, speed_pct, audio, timings)
+    return audio, timings
+
+
+async def _speak_online(text: str, voice: str, speed_pct: int) -> tuple[bytes, list[dict]]:
     """
     Gera e retorna (bytes MP3, lista de word-timings).
 

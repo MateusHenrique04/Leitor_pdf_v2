@@ -38,3 +38,4 @@ htmlcov/
 # Editores
 .vscode/
 .idea/
+tts_cache/

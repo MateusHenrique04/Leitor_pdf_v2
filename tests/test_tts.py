@@ -9,7 +9,7 @@ import inspect
 
 import edge_tts
 
-from core.tts import SPEECH_TAIL_MARGIN, speak, speech_end
+from core.tts import SPEECH_TAIL_MARGIN, _speak_online, speech_end
 
 
 def test_speech_end_sem_timings_e_desconhecido():
@@ -39,4 +39,4 @@ def test_speak_pede_word_boundary_ao_edge_tts():
     assert padrao == "SentenceBoundary", (
         "o padrão do edge-tts mudou; reveja a necessidade do argumento em speak()"
     )
-    assert 'boundary="WordBoundary"' in inspect.getsource(speak)
+    assert 'boundary="WordBoundary"' in inspect.getsource(_speak_online)

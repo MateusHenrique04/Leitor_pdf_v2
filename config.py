@@ -48,6 +48,7 @@ LIBRARY_FILE    = BASE / "library.json"
 HISTORY_FILE    = BASE / "history.json"
 HIGHLIGHTS_FILE = BASE / "highlights.json"
 PREFS_FILE      = BASE / "prefs.json"
+TTS_CACHE_DIR   = str(BASE / "tts_cache")   # áudio já narrado (uso offline)
 GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
 
