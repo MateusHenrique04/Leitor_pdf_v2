@@ -3,7 +3,9 @@
 | Arquivo | O que é |
 |---|---|
 | `Ler-Comigo-banca.pptx` | O deck, 11 slides, 16:9. Traz o roteiro nas anotações do apresentador |
-| `ROTEIRO.md` | Roteiro impresso: divisão por apresentador, tempos, roteiro da demo e respostas a perguntas prováveis |
+| `Roteiro-apresentacao.pdf` | **O roteiro para imprimir e levar na mao** |
+| `ROTEIRO.md` | A fonte do roteiro — edite aqui |
+| `gerar_roteiro_docx.py` + `gerar_roteiro_pdf.ps1` | Geram o PDF acima a partir do `.md` |
 | `gerar_slides.py` | Gera o `.pptx`. Edite aqui, não no PowerPoint, para não perder as alterações |
 | `imagens/` | Capturas do aplicativo usadas nos slides |
 | `checar_audio.py` | Verificador de audio, para rodar no notebook antes de apresentar |
