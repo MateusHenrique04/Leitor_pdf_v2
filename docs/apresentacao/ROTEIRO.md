@@ -1,6 +1,15 @@
 # Roteiro da apresentação — Ler Comigo
 
-**8 minutos · dois apresentadores: Mateus e Vinícius · sem slides.**
+**Oito minutos é o LIMITE. Este roteiro mira 6min41.**
+
+Dois apresentadores: Mateus e Vinícius. Sem slides.
+
+A folga de um minuto e dezenove não é desperdício: é o que absorve o
+nervosismo, uma pergunta da banca no meio e a demonstração demorando mais
+que o ensaiado. Roteiro que mira exatamente 8 minutos estoura.
+
+O tempo de cada bloco vem da contagem de palavras da própria fala, a 140
+palavras por minuto. Não é estimativa no olho.
 
 Não haverá projeção de slides. O recurso visual é o **próprio
 aplicativo**, aberto na tela do começo ao fim. Isso muda duas coisas:
@@ -21,20 +30,25 @@ slide.
 
 | Tempo | Quem | Bloco | O que a banca vê |
 |---|---|---|---|
-| 0:00 – 0:30 | Mateus | Abertura e o problema | App parado na biblioteca |
-| 0:30 – 1:10 | Mateus | A pergunta norteadora | App parado |
-| 1:10 – 1:40 | Mateus | O que construímos | App parado |
-| **1:40 – 4:10** | **Mateus** | **Demonstração (2min30)** | **O app em uso** |
-| 4:10 – 4:20 | ambos | Passagem | App pausado |
-| 4:20 – 5:30 | Vinícius | Como funciona por dentro | App pausado na página |
-| 5:30 – 6:20 | Vinícius | O que medimos e melhoramos | App pausado |
-| 6:20 – 7:00 | Vinícius | Arquitetura e qualidade | App pausado |
-| 7:00 – 7:30 | Vinícius | Limitações | App pausado |
-| 7:30 – 8:00 | Vinícius | Conclusão | App pausado |
+| 0:00 – 0:22 | Mateus | Abertura e o problema | App parado na biblioteca |
+| 0:22 – 1:05 | Mateus | A pergunta norteadora | App parado |
+| 1:05 – 1:35 | Mateus | O que construímos | App parado |
+| **1:35 – 3:50** | **Mateus** | **Demonstração (2min15)** | **O app em uso** |
+| 3:50 – 3:58 | ambos | Passagem | App pausado |
+| 3:58 – 4:56 | Vinícius | Como funciona por dentro | App pausado na página |
+| 4:56 – 5:35 | Vinícius | O que medimos | App pausado |
+| 5:35 – 5:56 | Vinícius | Arquitetura e qualidade | App pausado |
+| 5:56 – 6:18 | Vinícius | Limitações | App pausado |
+| 6:18 – 6:41 | Vinícius | Conclusão | App pausado |
 
-Mateus fala 4:10, Vinícius 3:50. A demonstração entra **mais cedo** do que
-numa apresentação com slides: sem projeção, quanto antes a banca vir algo
-funcionando, melhor.
+**Total: 6min41. Sobram 1min19 dentro do limite de 8 minutos.**
+
+Mateus fala 3:50, Vinícius 2:43 — a diferença é a demonstração, que entra
+**cedo**: sem projeção, quanto antes a banca vir algo funcionando, melhor.
+
+Os tempos vêm de contagem de palavras a 140 por minuto, que é ritmo de
+fala clara. Se no ensaio passarem de 7 minutos, ou estão falando devagar
+demais ou acrescentaram texto. Confiram no cronômetro.
 
 ---
 
@@ -43,7 +57,7 @@ funcionando, melhor.
 > Fale, não leia. Decore a **ideia** de cada parágrafo, não as palavras.
 > Frases curtas. Pausa no ponto final.
 
-### MATEUS — abertura e o problema · 0:00 – 0:30
+### MATEUS — abertura e o problema · 0:00 – 0:22
 
 > Boa noite. Eu sou o Mateus, este é o Vinícius, e nosso trabalho é o
 > Ler Comigo.
@@ -53,19 +67,18 @@ funcionando, melhor.
 >
 > O problema que nos trouxe até aqui é o seguinte.
 
-### MATEUS — a pergunta norteadora · 0:30 – 1:10
+### MATEUS — a pergunta norteadora · 0:22 – 1:05
 
 > Quem precisa ouvir um PDF hoje tem três caminhos, e os três falham.
 >
-> O leitor de tela lê na ordem em que o texto foi gravado no arquivo. Ele
-> não distingue parágrafo de quebra de linha. A narração sai picotada, com
-> pausa no meio da frase.
+> O leitor de tela lê na ordem em que o texto foi gravado no arquivo. Não
+> distingue parágrafo de quebra de linha, e a narração sai picotada.
 >
 > O "ler em voz alta" do Acrobat narra por linha visual, e não marca a
 > palavra na página.
 >
-> E o audiolivro resolve a leitura, mas não aceita o seu PDF: depende de
-> um catálogo gravado por uma editora.
+> E o audiolivro não aceita o seu PDF: depende de um catálogo gravado por
+> uma editora.
 >
 > Então a pergunta do trabalho é: **dá para narrar um PDF qualquer, com
 > voz sintetizada, e destacar na página a palavra pronunciada a cada
@@ -73,7 +86,7 @@ funcionando, melhor.
 
 *(Diga a pergunta devagar. É a frase que organiza tudo o que vem depois.)*
 
-### MATEUS — o que construímos · 1:10 – 1:40
+### MATEUS — o que construímos · 1:05 – 1:35
 
 > A resposta é este aplicativo. São duas implementações: uma de desktop,
 > em Python, e uma versão Android, em Kotlin.
@@ -86,12 +99,12 @@ funcionando, melhor.
 >
 > Em vez de descrever, deixa eu mostrar funcionando.
 
-### MATEUS — demonstração · 1:40 – 4:10
+### MATEUS — demonstração · 1:35 – 3:50
 
 Roteiro completo na seção C. Fale **por cima** da ação. Não narre o óbvio
 ("agora eu clico aqui") — comente o que a banca não perceberia sozinha.
 
-### PASSAGEM · 4:10 – 4:20
+### PASSAGEM · 3:50 – 3:58
 
 > **Mateus:** Isso é o que o usuário vê. O Vinícius explica agora como
 > funciona por dentro.
@@ -101,32 +114,29 @@ Roteiro completo na seção C. Fale **por cima** da ação. Não narre o óbvio
 *(Mateus pausa a narração e dá um passo para o lado. Não fique mexendo no
 computador enquanto o colega fala.)*
 
-### VINÍCIUS — como funciona por dentro · 4:20 – 5:30
+### VINÍCIUS — como funciona por dentro · 3:58 – 4:56
 
-> O que vocês acabaram de ver acontece em cinco etapas. Vou pelas cinco,
-> rápido.
+> O que vocês viram acontece em cinco etapas.
 >
-> **Primeira: extrair.** A biblioteca PyMuPDF devolve o texto da página e,
-> junto, o retângulo de cada palavra. Guardar essa caixa é o que torna o
-> destaque possível lá na frente.
+> **Primeira: extrair.** O PyMuPDF devolve o texto da página e, junto, o
+> retângulo de cada palavra. É essa caixa que torna o destaque possível.
 >
 > **Segunda: agrupar.** O PDF guarda linhas visuais, não frases. A gente
-> remonta os parágrafos e junta as frases em trechos de mais ou menos
-> duzentos e quarenta caracteres. Esta etapa é a que mais mudou o
-> resultado final.
+> remonta os parágrafos e junta as frases em trechos. Esta etapa é a que
+> mais mudou o resultado.
 >
 > **Terceira: sintetizar.** O edge-tts devolve o áudio e também o instante
-> em que cada palavra é falada. É esse recurso que viabiliza o trabalho.
-> Sem ele, teríamos que adivinhar a posição pelo tempo decorrido — e o
+> em que cada palavra é falada. É esse recurso que viabiliza o trabalho:
+> sem ele, teríamos que adivinhar a posição pelo tempo decorrido, e o
 > destaque dessincronizaria na primeira pausa.
 >
-> **Quarta: casar.** A sequência de palavras faladas é casada com as
-> palavras da página, para saber qual retângulo acender.
+> **Quarta: casar.** A sequência falada é casada com as palavras da
+> página, para saber qual retângulo acender.
 >
 > **Quinta: destacar.** O relógio do tocador de áudio diz, a cada trinta
 > milissegundos, qual palavra deve estar acesa.
 
-### VINÍCIUS — o que medimos e melhoramos · 5:30 – 6:20
+### VINÍCIUS — o que medimos · 4:56 – 5:35
 
 > A primeira versão era entrecortada, e isso a gente mediu em vez de
 > julgar no ouvido.
@@ -134,30 +144,23 @@ computador enquanto o colega fala.)*
 > A pausa entre um trecho e outro caiu de **um segundo e quatro décimos
 > para menos de meio segundo**.
 >
-> Mas o número isolado engana. O ganho de verdade é qualitativo: antes,
-> como a unidade de fala era a linha visual, a maior parte das pausas caía
-> **no meio da oração**. Depois da reconstrução dos parágrafos, toda pausa
-> cai em fim de frase. É uma diferença que se ouve.
+> Mas o número isolado engana. Antes, como a unidade de fala era a linha
+> visual, a maior parte das pausas caía **no meio da oração**. Hoje toda
+> pausa cai em fim de frase — e essa diferença se ouve.
 >
-> No acompanhamento visual, o aplicativo localiza na página entre
-> **noventa e seis e noventa e oito por cento** das palavras faladas.
+> No acompanhamento visual, o aplicativo acerta entre **noventa e seis e
+> noventa e oito por cento** das palavras.
 
-### VINÍCIUS — arquitetura e qualidade · 6:20 – 7:00
+### VINÍCIUS — arquitetura e qualidade · 5:35 – 5:56
 
-> A aplicação é dividida em três camadas, com uma regra rígida: a camada
-> de lógica e a de dados **nunca** importam a camada de interface.
+> A aplicação tem três camadas, com uma regra rígida: lógica e dados
+> **nunca** importam a interface.
 >
 > Isso não é formalidade. Foi essa regra que permitiu reescrever a
-> interface inteira, de Tkinter para Qt, **sem alterar um único teste**.
->
-> A troca teve motivo medido: com destaque por palavra, a versão antiga
-> recompunha a imagem inteira da página a cada troca. Em Qt, a página é
-> uma cena gráfica e o destaque é só mais um objeto sobre ela.
->
-> São cento e vinte e dois testes automatizados no desktop, com
-> verificação de estilo e testes rodando a cada envio ao repositório.
+> interface inteira, de Tkinter para Qt, **sem alterar um único teste** —
+> e são cento e vinte e dois testes, rodando a cada envio.
 
-### VINÍCIUS — limitações · 7:00 – 7:30
+### VINÍCIUS — limitações · 5:56 – 6:18
 
 > As limitações estão declaradas no trabalho, e nós as assumimos.
 >
@@ -165,13 +168,10 @@ computador enquanto o colega fala.)*
 >
 > Só lê PDF com camada de texto: documento digitalizado exigiria OCR.
 >
-> A duração do livro é estimada, não medida — o áudio não existe antes de
-> ser pedido.
->
-> E a versão Android está menos validada que a de desktop. Isso está
-> escrito no documento, com as falhas nomeadas uma a uma.
+> E a versão Android está menos validada que a de desktop — o documento
+> nomeia as falhas uma a uma.
 
-### VINÍCIUS — conclusão · 7:30 – 8:00
+### VINÍCIUS — conclusão · 6:18 – 6:41
 
 > Voltando à pergunta do início: dá para narrar um PDF qualquer e destacar
 > a palavra falada na própria página, sem gravação prévia?
@@ -190,8 +190,8 @@ computador enquanto o colega fala.)*
 
 ## C) Roteiro da demonstração
 
-Dois minutos e meio. É o único recurso visual da apresentação — e por isso
-o bloco que **não pode** ser improvisado. Não abra menu fora da lista, não
+Dois minutos e quinze. É o único recurso visual da apresentação — e por
+isso o bloco que **não pode** ser improvisado. Não abra menu fora da lista, não
 mostre código, não navegue "para procurar" nada.
 
 | # | Ação | O que falar |
@@ -381,14 +381,16 @@ sincronização, junto com os testes que a validavam.
 ### Como treinar
 
 1. **Ensaie em voz alta, com cronômetro.** Ler na cabeça é cerca de 30%
-   mais rápido que falar. O tempo só fecha ensaiando de verdade.
+   mais rápido que falar. **Meta: 6min41. Se passar de 7min15 no ensaio,
+   corte** — não conte com acelerar no dia.
 2. **Ensaie a demonstração separado**, umas cinco vezes, até a sequência
    sair sem pensar. É o bloco que mais descarrila — e, sem slides, o único
    recurso visual que vocês têm.
 3. **Ensaie a passagem aos 4:10.** É onde dupla se atrapalha: ou os dois
    calam, ou os dois falam juntos.
-4. **Cronometre o ponto de corte.** Se o Vinícius começar depois de 4:30,
-   corte conforme a lista abaixo.
+4. **Cronometre o ponto de corte.** O Vinícius deve começar a falar por
+   volta de 3:58. Se passar de 4:30, vocês já estão atrasados: cortem
+   conforme a lista abaixo.
 5. **Ensaie uma vez com alguém assistindo.** Falar para a parede é fácil.
 
 ### O que cortar, nesta ordem
