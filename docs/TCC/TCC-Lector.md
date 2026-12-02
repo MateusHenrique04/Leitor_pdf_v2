@@ -644,6 +644,39 @@ uso concorrente.
 
 ---
 
+## 10.4 Arquitetura da versão Android
+
+A versão Android não é um invólucro da versão desktop: é uma
+implementação independente, em Kotlin, que reaproveita as **regras** e
+não o código. A separação em camadas é a mesma, com nomes próprios da
+plataforma — 5.784 linhas de Kotlin distribuídas em sete pacotes:
+
+| Pacote | Responsabilidade |
+|---|---|
+| `domain/` | Kotlin puro, sem dependência de Android: divisão de frases, limpeza de texto, planejamento de trechos, geometria da página e a sincronização palavra a palavra |
+| `pdf/` | Extração de texto e das coordenadas de cada palavra, sobre PdfBox-Android |
+| `tts/` | Cliente do serviço de síntese de voz, com o protocolo reimplementado sobre WebSocket |
+| `player/` | Reprodução do áudio trecho a trecho, sobre Media3 |
+| `download/` | Pré-geração do áudio em segundo plano, com fila persistida |
+| `data/` | Catálogo de livros e fila de áudio em Room; preferências em DataStore |
+| `ui/` | Telas de biblioteca e de leitura, em Jetpack Compose |
+
+O pacote `domain/` é o equivalente direto de `core/` na versão desktop:
+não importa nada de Android e, por isso, é testável na máquina de
+desenvolvimento, sem aparelho nem emulador. É nele que estão os 314
+testes unitários. A correspondência é deliberada — as regras de divisão
+de texto e de casamento de palavras foram traduzidas do Python junto com
+os testes que as validavam, de modo que uma divergência de comportamento
+entre as duas plataformas apareça como teste vermelho, e não como
+diferença percebida só em uso.
+
+A obtenção do texto difere em um ponto relevante. No desktop, o PDF é
+aberto a cada página sob demanda. No Android, a primeira abertura do
+livro percorre todas as páginas, planeja os trechos e grava um índice de
+narração em arquivo; as aberturas seguintes leem esse índice. A razão é
+de recurso: percorrer o documento é caro em um aparelho móvel, e pagar
+esse custo uma vez evita pagá-lo a cada virada de página.
+
 # 11 MODELAGEM DO SISTEMA
 
 ## 11.1 Diagrama de casos de uso
@@ -863,6 +896,29 @@ Três medidas foram adotadas com base nas diretrizes WCAG 2.1 (W3C,
 
 ---
 
+## 13.5 Interface da versão Android
+
+A versão Android segue o Material Design 3, padrão da plataforma, e não
+tenta reproduzir a aparência da versão desktop. A decisão é deliberada:
+em um aparelho móvel, uma interface que destoa das convenções do sistema
+custa ao usuário mais do que ganha em coerência visual entre plataformas.
+A organização, porém, é a mesma em substância — uma tela de biblioteca e
+uma tela de leitura com a página renderizada e os controles de narração.
+
+![Biblioteca da versão Android](imagens/fig12-mobile-biblioteca.png)
+
+*Figura 12 — Biblioteca da versão Android, com um livro adicionado pelo
+seletor de arquivos do sistema e o progresso de leitura por título.
+Fonte: elaborado pelos autores.*
+
+![Tela de leitura da versão Android](imagens/fig13-mobile-leitura.png)
+
+*Figura 13 — Tela de leitura da versão Android. Abaixo da página
+renderizada, a linha de estado informa que o índice de narração do livro
+foi montado — 506 trechos — e os controles permitem navegar por trecho,
+iniciar a narração e ajustar a velocidade. Fonte: elaborado pelos
+autores.*
+
 # 14 DESENVOLVIMENTO E IMPLEMENTAÇÃO
 
 Esta seção descreve os módulos cuja implementação concentra a
@@ -1073,6 +1129,33 @@ de escrita.
 
 ---
 
+## 14.7 Porte para Android
+
+**Objetivo.** Levar a aplicação para o aparelho móvel, preservando o
+comportamento de preparação de texto e de sincronização validado na
+versão desktop.
+
+**Tecnologias utilizadas.** Kotlin, Jetpack Compose, PdfBox-Android,
+Room, Media3, OkHttp e WorkManager.
+
+**Descrição da implementação.** O porte foi conduzido por camadas,
+começando pelas regras independentes de plataforma. As funções de
+divisão de frases, limpeza de texto e planejamento de trechos foram
+traduzidas do Python para Kotlin **junto com os testes** que as
+validavam: cada função portada chegou acompanhada dos casos que a
+cobriam na versão desktop. Em seguida vieram as camadas dependentes de
+plataforma — extração de texto com PdfBox-Android no lugar do PyMuPDF,
+reprodução com Media3 no lugar do pygame e um cliente próprio do serviço
+de síntese de voz sobre WebSocket, no lugar da biblioteca `edge-tts`.
+A sincronização palavra a palavra foi portada por último, inclusive o
+tratamento do trecho que atravessa a fronteira entre duas páginas.
+
+**Resultado obtido.** O aplicativo compila e executa. Abre o PDF pelo
+seletor de arquivos do sistema, renderiza a página, monta o índice de
+narração do livro inteiro e expõe os controles de leitura. Os números
+estão na seção 17.6. Dos 314 testes unitários, 312 passam; as duas
+falhas remanescentes estão declaradas na seção 20.
+
 # 15 VERSIONAMENTO E REPOSITÓRIO
 
 **Plataforma utilizada:** Git, com hospedagem no GitHub.
@@ -1091,11 +1174,15 @@ integração na branch principal (`main`) por avanço rápido após a suíte de
 testes passar — o histórico de `main` é linear, sem commits de mesclagem.
 Cada ciclo teve a sua: `melhorias-auditoria-codigo` para a auditoria de
 robustez e `copilot/atualizacao-2026-12-01` para a reimplementação da
-interface em Qt. A branch `feature/versao-mobile-tcc` mantém, em histórico
-independente, uma versão Android do leitor escrita em Kotlin, que não é
-integrada à `main` por se tratar de outra plataforma e outra stack. A
+interface em Qt. A versão Android vive na branch `feature/versao-mobile-tcc`, em
+histórico independente da `main`. Não se trata de trabalho descartado
+nem paralelo ao escopo: é a segunda implementação descrita na seção
+10.4, mantida separada porque é outro projeto de compilação — Kotlin e
+Gradle, em vez de Python — e misturar as duas árvores em uma só branch
+só serviria para confundir a ferramenta de integração contínua. A
 integração contínua é executada a cada envio para `main` e em cada
-solicitação de incorporação.
+solicitação de incorporação, e cobre apenas a versão desktop; os testes
+da versão Android são executados sob demanda, com Gradle.
 
 **Padrão de commits.** Prefixo indicando a natureza da alteração
 (`feat`, `fix`, `refactor`, `test`, `docs`), seguido de descrição
@@ -1184,6 +1271,26 @@ desenvolvidos ou reescritos neste ciclo apresentam cobertura alta:
 | CT24 | Cobertura da página | Deslocar a página além dos limites em vários modos | Página sempre cobrindo a área de leitura | Zero combinações com faixa vazia | Aprovado |
 
 ---
+
+## 16.3 Testes da versão Android
+
+A suíte da versão Android segue a mesma divisão: o que não depende da
+plataforma é testado na máquina de desenvolvimento; o que depende exige
+aparelho ou emulador.
+
+| Conjunto | Arquivos | Testes | Onde executa |
+|---|---|---|---|
+| Unitários (`app/src/test`) | 35 | 314 | Máquina de desenvolvimento, sem aparelho |
+| Instrumentados (`app/src/androidTest`) | 2 | 24 | Aparelho ou emulador |
+
+Os testes unitários concentram-se no pacote `domain/` e foram, em boa
+parte, portados dos testes da versão desktop — é essa correspondência
+que permite afirmar que as duas plataformas aplicam as mesmas regras de
+divisão de texto e de sincronização. Os instrumentados cobrem o acesso
+ao banco local (Room), que só existe no aparelho.
+
+A execução dos testes unitários é feita com `gradle :app:testDebugUnitTest`.
+O resultado atual está na seção 17.6, e as falhas conhecidas, na seção 20.
 
 # 17 RESULTADOS
 
@@ -1308,6 +1415,34 @@ por teste de unidade isolado:
 | Rótulo de duração truncado | Exibia "~12:57:1" | Largura reservada menor que o texto |
 
 ---
+
+## 17.6 Versão Android
+
+Medições obtidas com a aplicação compilada e executada em emulador com
+Android 14, sobre o mesmo documento usado nas demais medições — um livro
+de 64 páginas em formato pequeno.
+
+| Métrica | Valor |
+|---|---|
+| Linhas de código-fonte (sem testes) | 5.784 em 69 arquivos |
+| Linhas de código de teste | 2.646 em 37 arquivos |
+| Testes unitários | 314, dos quais 312 passam |
+| Testes instrumentados | 24 (exigem aparelho ou emulador) |
+| Pacote gerado | 22 MB, Android 8.0 ou superior |
+| Índice de narração do livro | 506 trechos, montados em 24,5 s |
+
+O índice de narração é a medida mais relevante: é o custo pago uma única
+vez, na primeira abertura do livro, para que as aberturas seguintes não
+precisem percorrer o documento. Vinte e quatro segundos e meio para
+planejar a narração de um livro inteiro de 64 páginas é um custo
+aceitável diante da alternativa, que seria reprocessar o texto a cada
+sessão de leitura.
+
+Não há, para esta versão, medição de fluidez de narração nem de acerto
+do acompanhamento visual. A razão está declarada na seção 20: a versão
+Android está em estágio anterior ao da desktop, e apresentar números
+dessas duas dimensões exigiria instrumentação equivalente à descrita nas
+seções 17.1 e 17.2, ainda não construída para a plataforma.
 
 # 18 DISCUSSÃO DOS RESULTADOS
 
@@ -1472,6 +1607,17 @@ dicionário cobre os mesmos três idiomas.
 um trecho e avançar novamente provoca nova requisição ao serviço de
 síntese.
 
+**Maturidade desigual entre as plataformas.** A versão Android está menos
+validada que a desktop, e isto é declarado sem rodeios. Dos 314 testes
+unitários, 2 falham: um em `TextCleanerTest`, em que uma linha curta ao
+final do bloco é descartada pela limpeza de texto, e um em
+`EdgeTtsClientTest`, na asserção sobre a montagem da URL e do token do
+serviço de voz. Os 24 testes instrumentados exigem aparelho ou emulador e
+não são executados a cada alteração, como ocorre na versão desktop; a
+integração contínua cobre apenas o desktop. Não há, para a versão
+Android, medição de fluidez de narração nem de acerto do acompanhamento
+visual equivalente às das seções 17.1 e 17.2.
+
 ---
 
 # 21 TRABALHOS FUTUROS
@@ -1593,6 +1739,7 @@ versionamento do repositório.
 | Revisão de interface e acessibilidade | Novembro/2026 | 16/11/2026 | Concluída |
 | Reimplementação da interface em Qt | Novembro/2026 | 16/11/2026 a 01/12/2026 | Concluída |
 | Modo foco automático e barras recolhíveis | Dezembro/2026 | 01/12/2026 | Concluída |
+| Porte para Android | Novembro a Dezembro/2026 | 20/11/2026 a 02/12/2026 | Em andamento |
 | Testes e validação | Outubro a Novembro/2026 | 29/10/2026 a 16/11/2026 | Concluída |
 | Documentação | Setembro a Dezembro/2026 | 13/09/2026 a 01/12/2026 | Concluída |
 | Apresentação final | Dezembro/2026 | 02/12/2026 | Prevista |
