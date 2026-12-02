@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      Nome do aplicativo. Fica aqui, e nao escrito direto no manifesto ou
+      na tela, para haver uma fonte unica: quando o projeto passou de
+      "Lector" para "Ler Comigo", o nome antigo sobreviveu em dois
+      lugares porque estava duplicado.
+    -->
+    <string name="app_name">Ler Comigo</string>
+</resources>
