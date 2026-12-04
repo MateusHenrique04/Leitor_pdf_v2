@@ -8,7 +8,10 @@ import com.lector.app.data.AddBookResult
 import com.lector.app.data.BookEntity
 import com.lector.app.data.BookRepository
 import com.lector.app.data.LectorDatabase
+import com.lector.app.data.LectorPrefs
+import com.lector.app.data.ThemeMode
 import com.lector.app.data.audio.AudioDatabase
+import com.lector.app.sync.SyncManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,6 +25,8 @@ import kotlinx.coroutines.launch
 
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val repo = BookRepository(app, LectorDatabase.get(app).bookDao())
+    private val prefs = LectorPrefs(app)
+    private val sync = SyncManager.get(app)
 
     val books: StateFlow<List<BookEntity>> =
         repo.observeAll().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -51,6 +56,22 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             _messages.tryEmit(msg)
         }
     }
+
+    val themeMode: StateFlow<ThemeMode> =
+        prefs.themeMode.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ThemeMode.SYSTEM)
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { prefs.setThemeMode(mode) }
+    }
+
+    /** E-mail da conta da sincronização, ou null se não está conectado. */
+    val syncAccount: StateFlow<String?> = sync.account
+
+    /** Devolve null se entrou, ou a mensagem de erro. */
+    suspend fun syncLogin(email: String, password: String): String? =
+        sync.login(email, password).fold(onSuccess = { null }, onFailure = { it.message ?: "Não consegui entrar." })
+
+    fun syncLogout() = sync.logout()
 
     fun remove(book: BookEntity) {
         viewModelScope.launch { repo.remove(book) }

@@ -3,8 +3,12 @@ package com.lector.app.ui.reader
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
@@ -14,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -45,20 +50,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.lector.app.data.LectorPrefs
+import com.lector.app.data.ThemeMode
 import com.lector.app.ui.downloads.AudioSheet
+import com.lector.app.ui.theme.label
 import com.lector.app.domain.FitMode
 import com.lector.app.domain.NarrationState
 import com.lector.app.domain.NarrationStatus
@@ -66,8 +78,12 @@ import com.lector.app.domain.PageNavigator
 import com.lector.app.domain.RenderPolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/** Tempo sem toques até as barras do leitor sumirem. */
+private const val BARS_HIDE_MS = 4_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +95,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     val probe by vm.probeReport.collectAsStateWithLifecycle()
     val narration by vm.narration.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
+    val syncPrompt by vm.syncPrompt.collectAsStateWithLifecycle()
     // Android 13+: pede a permissão de notificações na 1ª vez que o usuário toca em "Ouvir" (a notificação traz
     // os controles com a tela apagada). Negada, a narração funciona do mesmo jeito, só sem a notificação visível.
     val context = LocalContext.current
@@ -109,7 +126,34 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     var showJump by remember { mutableStateOf(false) }
     var showAudio by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
+    var themeMenuOpen by remember { mutableStateOf(false) }
     val ready = uiState as? ReaderUiState.Ready
+
+    // Barras que somem sozinhas: ficam SOBREPOSTAS à página (não mudam o tamanho dela, então o zoom não é
+    // reposicionado quando elas aparecem ou somem). Um toque na página alterna; qualquer toque nas barras
+    // reinicia a contagem. Com menu, diálogo ou folha de áudio abertos, elas ficam.
+    var barsVisible by rememberSaveable { mutableStateOf(true) }
+    val lastTouch = remember { LongArray(1) { SystemClock.uptimeMillis() } }
+    val showBars = barsVisible || ready == null
+    val autoHide = ready != null && barsVisible && !menuOpen && !themeMenuOpen && !showJump && !showAudio && probe == null
+    LaunchedEffect(autoHide) {
+        if (!autoHide) return@LaunchedEffect
+        lastTouch[0] = SystemClock.uptimeMillis()
+        while (true) {
+            val wait = BARS_HIDE_MS - (SystemClock.uptimeMillis() - lastTouch[0])
+            if (wait <= 0) {
+                barsVisible = false
+                break
+            }
+            delay(wait)
+        }
+    }
+    val toggleBars = { barsVisible = !showBars }
+
+    // Tema do app (a escolha também existe na biblioteca).
+    val themePrefs = remember { LectorPrefs(app) }
+    val themeMode by themePrefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
+    val scope = rememberCoroutineScope()
 
     // Página nova: reposiciona (topo, centralizada).
     LaunchedEffect(ready?.page, ready?.pageSize) {
@@ -130,63 +174,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(ready?.title ?: "Lector", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar à biblioteca")
-                    }
-                },
-                actions = {
-                    if (ready != null) {
-                        TextButton(onClick = { showAudio = true }) { Text("Áudio") }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
-                            }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text(if (pageState.fitMode == FitMode.WIDTH) "Ajustar à página inteira" else "Ajustar à largura") },
-                                    onClick = {
-                                        menuOpen = false
-                                        pageState.changeFitMode(if (pageState.fitMode == FitMode.WIDTH) FitMode.PAGE else FitMode.WIDTH)
-                                    },
-                                )
-                                DropdownMenuItem(text = { Text("Diminuir zoom") }, onClick = { menuOpen = false; pageState.zoomStep(-1) })
-                                DropdownMenuItem(
-                                    text = { Text("Zoom ${(pageState.zoom * 100).roundToInt()}% (restaurar)") },
-                                    onClick = { menuOpen = false; pageState.resetView() },
-                                )
-                                DropdownMenuItem(text = { Text("Aumentar zoom") }, onClick = { menuOpen = false; pageState.zoomStep(+1) })
-                            }
-                        }
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            ready?.let { r ->
-                PageNavBar(
-                    indexInfo = indexInfo(indexState, r.page, narration, vm.isMine(narration)),
-                    narrationEnabled = indexState is IndexState.Ready,
-                    narration = narration,
-                    narrationMine = vm.isMine(narration),
-                    onToggleNarration = onToggleNarration,
-                    onNarrationPrev = vm::narrationPrevious,
-                    onNarrationNext = vm::narrationNext,
-                    onSpeed = vm::setNarrationSpeed,
-                    page = r.page,
-                    total = r.totalPages,
-                    onPrev = vm::prev,
-                    onNext = vm::next,
-                    onSeek = vm::goTo,
-                    onLabelClick = { showJump = true },
-                )
-            }
-        },
-    ) { padding ->
+    Scaffold { padding ->
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (val s = uiState) {
                 ReaderUiState.Loading ->
@@ -207,10 +195,96 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                         rendered = rendered,
                         highlight = highlight,
                         onSwipePage = { dir -> if (dir > 0) vm.next() else vm.prev() },
+                        onTap = toggleBars,
                     )
             }
-            // Sobreposta à página (não empurra o layout, para o zoom não ser reposicionado quando ela some).
-            Box(Modifier.align(Alignment.TopCenter)) { IndexBanner(indexState, onRetry = vm::retryIndex) }
+
+            // Topo: barra de título e, logo abaixo, a faixa de preparo do livro. Sobrepostos à página.
+            Column(Modifier.align(Alignment.TopCenter)) {
+                AnimatedVisibility(visible = showBars, enter = fadeIn(), exit = fadeOut()) {
+                    TopAppBar(
+                        modifier = Modifier.observeTouches { lastTouch[0] = SystemClock.uptimeMillis() },
+                        windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
+                        title = { Text(ready?.title ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        navigationIcon = {
+                            IconButton(onClick = onBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar à biblioteca")
+                            }
+                        },
+                        actions = {
+                            if (ready != null) {
+                                TextButton(onClick = { showAudio = true }) { Text("Áudio") }
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (pageState.fitMode == FitMode.WIDTH) "Ajustar à página inteira" else "Ajustar à largura") },
+                                            onClick = {
+                                                menuOpen = false
+                                                pageState.changeFitMode(if (pageState.fitMode == FitMode.WIDTH) FitMode.PAGE else FitMode.WIDTH)
+                                            },
+                                        )
+                                        DropdownMenuItem(text = { Text("Diminuir zoom") }, onClick = { menuOpen = false; pageState.zoomStep(-1) })
+                                        DropdownMenuItem(
+                                            text = { Text("Zoom ${(pageState.zoom * 100).roundToInt()}% (restaurar)") },
+                                            onClick = { menuOpen = false; pageState.resetView() },
+                                        )
+                                        DropdownMenuItem(text = { Text("Aumentar zoom") }, onClick = { menuOpen = false; pageState.zoomStep(+1) })
+                                        DropdownMenuItem(
+                                            text = { Text("Tema: ${themeMode.label()}") },
+                                            onClick = { menuOpen = false; themeMenuOpen = true },
+                                        )
+                                    }
+                                    // Escolha do tema: Automático, Claro ou Escuro.
+                                    DropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
+                                        ThemeMode.values().forEach { mode ->
+                                            DropdownMenuItem(
+                                                text = { Text((if (mode == themeMode) "✓  " else "     ") + mode.label()) },
+                                                onClick = {
+                                                    themeMenuOpen = false
+                                                    scope.launch { themePrefs.setThemeMode(mode) }
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    )
+                }
+                IndexBanner(indexState, onRetry = vm::retryIndex)
+            }
+
+            // Base: controles de narração e navegação. Também sobrepostos.
+            ready?.let { r ->
+                AnimatedVisibility(
+                    visible = showBars,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    Box(Modifier.observeTouches { lastTouch[0] = SystemClock.uptimeMillis() }) {
+                        PageNavBar(
+                            indexInfo = indexInfo(indexState, r.page, narration, vm.isMine(narration)),
+                            narrationEnabled = indexState is IndexState.Ready,
+                            narration = narration,
+                            narrationMine = vm.isMine(narration),
+                            onToggleNarration = onToggleNarration,
+                            onNarrationPrev = vm::narrationPrevious,
+                            onNarrationNext = vm::narrationNext,
+                            onSpeed = vm::setNarrationSpeed,
+                            page = r.page,
+                            total = r.totalPages,
+                            onPrev = vm::prev,
+                            onNext = vm::next,
+                            onSeek = vm::goTo,
+                            onLabelClick = { showJump = true },
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -222,6 +296,16 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
             total = ready.totalPages,
             onDismiss = { showJump = false },
             onConfirm = { index -> vm.goTo(index); showJump = false },
+        )
+    }
+
+    syncPrompt?.let { p ->
+        AlertDialog(
+            onDismissRequest = vm::declineRemote,
+            title = { Text("Sincronização") },
+            text = { Text("No outro aparelho você parou na página ${p.page + 1}. Ir para lá?") },
+            confirmButton = { TextButton(onClick = vm::acceptRemote) { Text("Ir para lá") } },
+            dismissButton = { TextButton(onClick = vm::declineRemote) { Text("Ficar aqui") } },
         )
     }
 
@@ -394,4 +478,14 @@ private fun JumpToPageDialog(total: Int, onDismiss: () -> Unit, onConfirm: (Int)
         confirmButton = { TextButton(enabled = parsed != null, onClick = { parsed?.let(onConfirm) }) { Text("Ir") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )
+}
+
+/** Avisa a cada toque dentro da área (sem consumir o evento), para reiniciar a contagem das barras. */
+private fun Modifier.observeTouches(onTouch: () -> Unit): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial)
+            onTouch()
+        }
+    }
 }

@@ -14,7 +14,16 @@ import kotlinx.coroutines.flow.map
 
 private val Context.lectorDataStore: DataStore<Preferences> by preferencesDataStore(name = "lector_prefs")
 
-/** Preferências do app: voz e velocidade da narração e as restrições do download. */
+/** Tema do app: segue o sistema ou fica fixo em claro/escuro. */
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK;
+
+    companion object {
+        fun fromKey(key: String?): ThemeMode = values().firstOrNull { it.name == key } ?: SYSTEM
+    }
+}
+
+/** Preferências do app: voz e velocidade da narração, restrições do download e tema. */
 class LectorPrefs(context: Context) {
     private val store = context.applicationContext.lectorDataStore
 
@@ -29,15 +38,19 @@ class LectorPrefs(context: Context) {
 
     val chargingOnly: Flow<Boolean> = store.data.map { p -> p[CHARGING_ONLY] ?: false }
 
+    val themeMode: Flow<ThemeMode> = store.data.map { p -> ThemeMode.fromKey(p[THEME_MODE]) }
+
     suspend fun setVoice(id: String) { store.edit { it[VOICE] = id } }
     suspend fun setSpeed(v: Float) { store.edit { it[SPEED] = v } }
     suspend fun setWifiOnly(v: Boolean) { store.edit { it[WIFI_ONLY] = v } }
     suspend fun setChargingOnly(v: Boolean) { store.edit { it[CHARGING_ONLY] = v } }
+    suspend fun setThemeMode(m: ThemeMode) { store.edit { it[THEME_MODE] = m.name } }
 
     private companion object {
         val VOICE = stringPreferencesKey("voice")
         val SPEED = floatPreferencesKey("speed")
         val WIFI_ONLY = booleanPreferencesKey("download_wifi_only")
         val CHARGING_ONLY = booleanPreferencesKey("download_charging_only")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 }

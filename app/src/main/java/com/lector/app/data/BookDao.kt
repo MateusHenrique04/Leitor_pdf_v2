@@ -21,8 +21,11 @@ interface BookDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insert(book: BookEntity): Long
 
-    @Query("UPDATE books SET lastPage = :page, lastChunkIndex = :chunk, lastOpenedAt = :now WHERE id = :id")
+    @Query("UPDATE books SET lastPage = :page, lastChunkIndex = :chunk, lastOpenedAt = :now, positionUpdatedAt = :now WHERE id = :id")
     suspend fun updatePosition(id: String, page: Int, chunk: Int, now: Long)
+
+    @Query("UPDATE books SET bookKey = :key WHERE id = :id")
+    suspend fun setBookKey(id: String, key: String)
 
     @Query("UPDATE books SET totalPages = :total WHERE id = :id")
     suspend fun updateTotalPages(id: String, total: Int)

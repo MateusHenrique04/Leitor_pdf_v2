@@ -28,7 +28,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.res.stringResource
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,13 +37,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.lector.app.R
 import com.lector.app.data.BookEntity
 import com.lector.app.domain.ReadingProgress
+import com.lector.app.ui.theme.ThemeModeMenu
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +52,9 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
     val books by viewModel.books.collectAsStateWithLifecycle()
     val offlineBooks by viewModel.offlineBooks.collectAsStateWithLifecycle()
     val isAdding by viewModel.isAdding.collectAsStateWithLifecycle()
+    val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val syncAccount by viewModel.syncAccount.collectAsStateWithLifecycle()
+    var showLogin by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
 
@@ -64,7 +67,20 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
     }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.app_name)) },
+                actions = {
+                    ThemeModeMenu(
+                        current = themeMode,
+                        onSelect = viewModel::setThemeMode,
+                        syncAccount = syncAccount,
+                        onSyncLogin = { showLogin = true },
+                        onSyncLogout = viewModel::syncLogout,
+                    )
+                },
+            )
+        },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
@@ -100,6 +116,10 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
                 LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
         }
+    }
+
+    if (showLogin) {
+        SyncLoginDialog(onDismiss = { showLogin = false }, onLogin = viewModel::syncLogin)
     }
 
     bookToDelete?.let { book ->

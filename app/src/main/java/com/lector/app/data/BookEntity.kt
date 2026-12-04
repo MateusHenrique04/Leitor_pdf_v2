@@ -1,5 +1,6 @@
 package com.lector.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -22,4 +23,8 @@ data class BookEntity(
     val finished: Boolean = false,
     val addedAt: Long,
     val lastOpenedAt: Long,
+    /** SHA-256 do PDF (hex minúsculo): chave do livro na sincronização. Null até ser calculada. */
+    val bookKey: String? = null,
+    /** Quando a página foi salva pela última vez (ms). 0 = nunca. Serve para comparar com a nuvem. */
+    @ColumnInfo(defaultValue = "0") val positionUpdatedAt: Long = 0,
 )

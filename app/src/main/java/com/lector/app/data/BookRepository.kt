@@ -6,6 +6,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.lector.app.domain.BookTitle
+import com.lector.app.sync.SyncManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -81,8 +82,16 @@ class BookRepository(
 
     suspend fun touch(id: String) = dao.touch(id, clock())
 
-    suspend fun savePosition(bookId: String, page: Int, chunkIndex: Int) =
+    /** Chave do livro para a sincronização (SHA-256 do PDF). Calcula na 1ª vez e guarda no banco. */
+    suspend fun ensureBookKey(book: BookEntity): String = withContext(Dispatchers.IO) {
+        book.bookKey ?: BookKey.compute(context, Uri.parse(book.uri)).also { dao.setBookKey(book.id, it) }
+    }
+
+    suspend fun savePosition(bookId: String, page: Int, chunkIndex: Int) {
         dao.updatePosition(bookId, page, chunkIndex, clock())
+        // Sincronização: só envia quando a página muda (o próprio gerenciador decide, em segundo plano).
+        SyncManager.get(context).onPositionSaved(bookId, page)
+    }
 
     private fun releaseQuietly(uri: Uri) {
         try {

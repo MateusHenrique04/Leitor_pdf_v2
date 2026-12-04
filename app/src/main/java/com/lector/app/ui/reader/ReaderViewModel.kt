@@ -2,6 +2,7 @@ package com.lector.app.ui.reader
 
 import android.app.Application
 import android.os.SystemClock
+import android.util.Log
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
@@ -10,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.lector.app.data.BookEntity
 import com.lector.app.data.BookRepository
 import com.lector.app.data.LectorDatabase
 import com.lector.app.data.LectorPrefs
@@ -22,6 +24,7 @@ import com.lector.app.domain.HighlightBuilder
 import com.lector.app.domain.NarrationState
 import com.lector.app.domain.NarrationStatus
 import com.lector.app.player.NarrationEngine
+import com.lector.app.sync.SyncManager
 import com.lector.app.domain.PageNavigator
 import com.lector.app.domain.PageWord
 import com.lector.app.domain.SyncCursor
@@ -74,11 +77,19 @@ sealed interface IndexState {
 /** Imagem de uma página renderizada na escala [pixelsPerPoint] (px por ponto PDF). */
 data class RenderedPage(val page: Int, val pixelsPerPoint: Float, val image: ImageBitmap)
 
+/** Página que o outro aparelho tem salva (índice a partir de zero). */
+data class SyncPrompt(val page: Int)
+
 private data class RenderKey(val page: Int, val scaleKey: Int)
 
 class ReaderViewModel(app: Application, private val bookId: String) : AndroidViewModel(app) {
     private val repo = BookRepository(app, LectorDatabase.get(app).bookDao())
     private val prefs = LectorPrefs(app)
+    private val sync = SyncManager.get(app)
+
+    /** Pergunta "ir para a página do outro aparelho?" (null = nada a perguntar). */
+    private val _syncPrompt = MutableStateFlow<SyncPrompt?>(null)
+    val syncPrompt: StateFlow<SyncPrompt?> = _syncPrompt.asStateFlow()
 
     private val _state = MutableStateFlow<ReaderUiState>(ReaderUiState.Loading)
     val state: StateFlow<ReaderUiState> = _state.asStateFlow()
@@ -124,6 +135,7 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
         showPage(PageNavigator.clamp(book.lastPage, total), save = false)
         startIndexing()
         startNarrationWatcher()
+        startSyncCheck(book)
         viewModelScope.launch { // velocidade guardada (só se não há narração em andamento)
             val saved = prefs.speed.first()
             if (narrationEngine.state.value.status == NarrationStatus.IDLE) narrationEngine.setSpeed(saved)
@@ -379,7 +391,44 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
         _probe.value = null
     }
 
+    // --- Sincronização: ao abrir, consulta o outro aparelho antes de enviar qualquer coisa. ---
+    private fun startSyncCheck(book: BookEntity) {
+        if (!sync.isLoggedIn) return
+        sync.hold(bookId)
+        viewModelScope.launch {
+            val remote = try {
+                sync.fetchRemoteIfNewer(book)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Sem conseguir consultar a nuvem, não envia nada neste livro (para não apagar a posição do outro aparelho).
+                Log.w("ReaderViewModel", "Consulta de sincronização falhou: ${e.message}")
+                return@launch
+            }
+            if (remote != null) {
+                _syncPrompt.value = SyncPrompt(PageNavigator.clamp(remote.lastPage, total))
+            } else {
+                sync.release(bookId, publish = true)
+            }
+        }
+    }
+
+    /** O usuário quis ir para a página do outro aparelho. */
+    fun acceptRemote() {
+        val p = _syncPrompt.value ?: return
+        _syncPrompt.value = null
+        sync.release(bookId, publish = false)
+        goTo(p.page) // salva a posição e o gerenciador envia a nova página
+    }
+
+    /** O usuário quis ficar onde está: a posição daqui passa a valer na nuvem. */
+    fun declineRemote() {
+        _syncPrompt.value = null
+        sync.release(bookId, publish = true)
+    }
+
     override fun onCleared() {
+        sync.release(bookId, publish = false)
         val toClose = pdf
         val engineToClose = engine
         // A narração NÃO para aqui: ela segue em segundo plano (serviço de mídia, 6c).

@@ -20,7 +20,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
@@ -35,6 +38,27 @@ import kotlin.math.roundToInt
 private val LINE_COLOR = Color(0xFFFFF9C4) // amarelo bem claro: linhas do trecho
 private val WORD_COLOR = Color(0xFFFFB74D) // laranja: palavra falada
 
+// Tema escuro: a página é pintada num cinza escuro e o texto fica claro. Os grifos viram camadas
+// translúcidas (Multiply escureceria ainda mais um fundo que já é escuro).
+private val DARK_PAPER = Color(0xFF121212)
+private val LINE_COLOR_DARK = Color(0x40FFF176)
+private val WORD_COLOR_DARK = Color(0x99FFB74D)
+
+/**
+ * Inverte a imagem da página: branco vira 0x12 (fundo) e preto vira 0xE0 (letra), em vez de preto e branco
+ * puros, que cansam a vista. Figuras e fotos do PDF também são invertidas.
+ */
+private val DARK_PAGE_FILTER = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            -0.8078f, 0f, 0f, 0f, 224f,
+            0f, -0.8078f, 0f, 0f, 224f,
+            0f, 0f, -0.8078f, 0f, 224f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+
 /**
  * Desenha a página (papel branco na hora, imagem nítida quando chega) com pinça, arrasto,
  * toque duplo e deslize horizontal para virar de página. Na Fase 7 os grifos serão
@@ -48,8 +72,11 @@ fun PageCanvas(
     highlight: Highlight?,
     onSwipePage: (direction: Int) -> Unit,
     modifier: Modifier = Modifier,
+    onTap: () -> Unit = {},
 ) {
     val swipeCallback by rememberUpdatedState(onSwipePage)
+    val tapCallback by rememberUpdatedState(onTap)
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     Canvas(
         modifier = modifier
@@ -58,6 +85,7 @@ fun PageCanvas(
             .onSizeChanged { state.onViewportChanged(it) }
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onTap = { tapCallback() },
                     onDoubleTap = { p -> state.markUserInteraction(); if (state.zoom > 1.05f) state.resetView() else state.zoomTo(2.5f, p) },
                 )
             }
@@ -111,7 +139,7 @@ fun PageCanvas(
         val pw = state.pageSize.width * s
         val ph = state.pageSize.height * s
 
-        drawRect(Color.White, topLeft = Offset(left, top), size = Size(pw, ph))
+        drawRect(if (dark) DARK_PAPER else Color.White, topLeft = Offset(left, top), size = Size(pw, ph))
         rendered?.takeIf { it.page == page }?.let { r ->
             drawImage(
                 image = r.image,
@@ -119,15 +147,19 @@ fun PageCanvas(
                 srcSize = IntSize(r.image.width, r.image.height),
                 dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
                 dstSize = IntSize(pw.roundToInt(), ph.roundToInt()),
+                colorFilter = if (dark) DARK_PAGE_FILTER else null,
                 filterQuality = FilterQuality.High,
             )
         }
         // Grifo da narração (Fase 7): mesma escala e deslocamento da página. Multiply: o texto continua escuro.
         highlight?.takeIf { it.page == page }?.let { h ->
-            for (l in h.lines) drawRect(LINE_COLOR, Offset(left + l.x0 * s, top + l.y0 * s), Size((l.x1 - l.x0) * s, (l.y1 - l.y0) * s), blendMode = BlendMode.Multiply)
+            val lineColor = if (dark) LINE_COLOR_DARK else LINE_COLOR
+            val wordColor = if (dark) WORD_COLOR_DARK else WORD_COLOR
+            val blend = if (dark) BlendMode.SrcOver else BlendMode.Multiply
+            for (l in h.lines) drawRect(lineColor, Offset(left + l.x0 * s, top + l.y0 * s), Size((l.x1 - l.x0) * s, (l.y1 - l.y0) * s), blendMode = blend)
             h.word?.let { w ->
                 val pad = 1.5f * s
-                drawRect(WORD_COLOR, Offset(left + w.x0 * s - pad, top + w.y0 * s - pad), Size((w.x1 - w.x0) * s + 2 * pad, (w.y1 - w.y0) * s + 2 * pad), blendMode = BlendMode.Multiply)
+                drawRect(wordColor, Offset(left + w.x0 * s - pad, top + w.y0 * s - pad), Size((w.x1 - w.x0) * s + 2 * pad, (w.y1 - w.y0) * s + 2 * pad), blendMode = blend)
             }
         }
     }
