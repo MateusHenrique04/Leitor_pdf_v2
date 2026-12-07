@@ -65,6 +65,7 @@ from ui.reading import ReadingMixin
 from ui.right_panel import RightPanel
 from ui.search import SearchBar, SearchMixin
 from ui.sidebar import Sidebar
+from ui.sync_mixin import SyncMixin
 from ui.toc_window import TocMixin
 from ui.topbar import TopBar
 from ui.transport import TransportBar
@@ -83,7 +84,7 @@ AUTO_COLLAPSE_MS = 1800
 
 
 class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
-          TocMixin, FocusMixin, QMainWindow):
+          TocMixin, FocusMixin, SyncMixin, QMainWindow):
     # Threads de fundo → interface
     sig_show_page = Signal(int)
     sig_follow = Signal()
@@ -93,6 +94,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_dict = Signal(str, object, object)
     sig_lib_changed = Signal()
     sig_search_done = Signal(int, list)
+    sig_remote_progress = Signal(str, int, int)
 
     # ──────────────────────────────────────────────────────────────
     # INIT
@@ -176,6 +178,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
         self._build()
         self._connect()
+        self._init_sync()
         self._apply_reading_mode()
         self._setup_shortcuts()
         self._refresh_lib()
@@ -215,7 +218,12 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.search_bar = SearchBar()
         self.view = PageView()
         self.view.restore(self._pref_zoom, self._pref_fit_mode)
-        self.transport = TransportBar(self._autoscroll_enabled)
+        self.transport = TransportBar(
+            self._autoscroll_enabled,
+            self._pref_voice_name,
+            self._pref_speed_label,
+            self._pref_volume,
+        )
         # A barra superior também fica num dock (anima a altura).
         self.top_dock = SideDock(self.topbar, "top")
         self.top_handle = EdgeHandle("Mostrar barra superior", "horizontal")
@@ -259,6 +267,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_dict.connect(self._show_dict_popup)
         self.sig_search_done.connect(self._on_search_done)
         self.sig_lib_changed.connect(self._on_lib_changed)
+        self.sig_remote_progress.connect(self._on_remote_progress)
 
         # Biblioteca
         self.sidebar.open_clicked.connect(self._open_file)
@@ -272,6 +281,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.toggle_fit.connect(self._toggle_fit)
         self.topbar.toggle_reading.connect(self._toggle_reading_mode)
         self.topbar.page_committed.connect(self._on_page_seek)
+        self.topbar.search_clicked.connect(self._open_search)
+        self.topbar.select_toggled.connect(self._set_hl_mode)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
@@ -293,6 +304,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.transport.next_page.connect(self._next_page)
         self.transport.autoscroll_toggled.connect(self._on_autoscroll_toggled)
         self.transport.seek_fraction.connect(self._on_time_seek)
+        self.transport.voice_changed.connect(self._on_voice_changed)
+        self.transport.speed_changed.connect(self._on_speed_changed)
+        self.transport.volume_changed.connect(self._on_volume_changed)
 
         # Painel de ajustes
         rp = self.right_panel
@@ -331,6 +345,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         sc("Ctrl+O", self._open_file)
         sc("Ctrl+0", self._zoom_reset)
         sc("Ctrl+Shift+F", self._open_focus_dialog)
+        sc("Ctrl+L", self._sync_login)
         sc("Tab", self._on_tab)
         sc("Esc", self._on_escape)
 
@@ -393,6 +408,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_voice_name = name
         self._voice = VOICES[name]
         prefs.set_value("voice", name)
+        self.transport.set_voice(name)
+        self.right_panel.set_voice(name)
         # O ritmo aprendido era o da voz anterior; recomeça do padrão.
         if self._timeline is not None:
             self._timeline.reset_calibration()
@@ -401,6 +418,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_speed_label = label
         self._speed = SPEEDS[label]
         prefs.set_value("speed", label)
+        self.transport.set_speed(label)
+        self.right_panel.set_speed(label)
         # A duração estimada do livro depende da velocidade escolhida.
         if self._timeline is not None:
             self._timeline.speed_pct = self._speed
@@ -408,6 +427,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _on_volume_changed(self, volume: float):
         self.player.volume = volume
+        self.transport.set_volume(volume)
+        self.right_panel.set_volume(volume)
         self._volume_save.start()
 
     def _on_color_changed(self, label: str):
@@ -469,10 +490,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         return ((self.left_dock, self.left_handle),
                 (self.right_dock, self.right_handle))
 
-    def _docks(self):
-        """Tudo o que recolhe por completo: laterais + barra superior."""
-        return self._side_docks() + ((self.top_dock, self.top_handle),)
-
     def _auto_collapse_allowed(self) -> bool:
         return (self._pref_auto_collapse and not self._reading_mode
                 and self.renderer is not None)
@@ -494,10 +511,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
             self._collapse_timer.start()
             return
-        # Cada barra decide por si: a que está sob o mouse (a pessoa está
-        # usando) fica; quando o mouse voltar ao PDF, o evento de entrada
-        # agenda de novo.
-        for dock, handle in self._docks():
+        # A barra superior contém o indicador de página e permanece visível
+        # enquanto os painéis laterais recolhem para ampliar o PDF.
+        self.top_dock.set_open(True)
+        self.top_handle.hide()
+        # Cada painel lateral decide por si: o que está sob o mouse fica
+        # aberto; quando o mouse voltar ao PDF, o evento de entrada agenda de novo.
+        for dock, handle in self._side_docks():
             if dock.is_open() and not (dock.isVisible() and self._cursor_over(dock)):
                 dock.set_open(False)
                 handle.show()
@@ -520,9 +540,11 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._collapse_timer.stop()
         if self._reading_mode:
             return
-        for dock, handle in self._docks():
+        for dock, handle in self._side_docks():
             handle.hide()
             dock.set_open(True)
+        self.top_handle.hide()
+        self.top_dock.set_open(True)
         self.transport.set_compact(False)
 
     def _on_auto_collapse_toggled(self, on: bool):
@@ -552,6 +574,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._word_highlights = []
         if self.current_path:
             lib.save_position(self.current_path, n, self.current_chunk_idx)
+            self._sync_push_soon()
         self.topbar.set_page(n + 1, self.total_pages)
         focus_y, self._pending_focus_y = self._pending_focus_y, None
         self.view.show_page(self.renderer, n, focus_y)
@@ -587,6 +610,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     def _on_lib_changed(self):
         self._update_finished_btn()
         self._refresh_lib()
+        self._sync_push_soon()
 
     def _remove_book(self, path: str):
         name = os.path.basename(path)
@@ -690,6 +714,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._follow_suppressed = False
         self._pending_focus_y = None
         lib.save_total(path, self.total_pages)
+        self._sync_pull_on_open(path)
 
         # Linha do tempo do audiolivro (page_lengths vem de graça da varredura
         # que o PDFRenderer já faz ao abrir o arquivo).
@@ -712,6 +737,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         lib.mark_finished(self.current_path, not lib.is_finished(self.current_path))
         self._update_finished_btn()
         self._refresh_lib()
+        self._sync_push_soon()
 
     def _update_finished_btn(self):
         if self.current_path:
@@ -762,6 +788,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._alive = False
         self._stop_read_loop()
         self._save_session()
+        self._sync_final_push()
         highlights.save_to_disk()
         self.player.quit()
         if self.renderer:

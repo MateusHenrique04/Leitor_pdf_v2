@@ -4,6 +4,7 @@ Toda persistência de livros passa por aqui.
 Cache em memória evita I/O redundante a cada operação.
 """
 import logging
+import time
 
 from config import LIBRARY_FILE
 from data._jsonio import load_json, save_json
@@ -52,6 +53,7 @@ def save_position(path: str, page: int, chunk_idx: int = 0):
     if path in d:
         d[path]["last_page"] = page
         d[path]["last_chunk_idx"] = chunk_idx
+        d[path]["updated_at"] = int(time.time() * 1000)
         _save(d)
 
 

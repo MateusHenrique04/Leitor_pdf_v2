@@ -4,7 +4,7 @@ ui/widgets.py — componentes reutilizáveis da interface Qt.
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -113,7 +113,7 @@ class MenuButton(QPushButton):
         self._group = QActionGroup(self)
         self._group.setExclusive(True)
         self._actions: list[QAction] = []
-        self._chev = icon("chev_down", C["red_text"]).pixmap(QSize(14, 14))
+        self._chev = icon("chev_down", C["text_dim"]).pixmap(QSize(12, 12))
         for i, label in enumerate(items):
             act = self._menu.addAction(str(label))
             act.setCheckable(True)
@@ -140,14 +140,20 @@ class MenuButton(QPushButton):
 
     def _open_menu(self):
         self._menu.setMinimumWidth(self.width())
-        self._menu.exec(self.mapToGlobal(QPoint(0, self.height() + 3)))
+        below = self.mapToGlobal(QPoint(0, self.height() + 3))
+        menu_h = self._menu.sizeHint().height()
+        screen = QGuiApplication.screenAt(below) or QGuiApplication.primaryScreen()
+        if below.y() + menu_h > screen.availableGeometry().bottom():
+            # Sem espaço embaixo (barra de reprodução): abre para cima.
+            below = self.mapToGlobal(QPoint(0, -menu_h - 3))
+        self._menu.exec(below)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
         dpr = self._chev.devicePixelRatio() or 1.0
         w, h = self._chev.width() / dpr, self._chev.height() / dpr
-        p.drawPixmap(int(self.width() - w - 10), int((self.height() - h) / 2), self._chev)
+        p.drawPixmap(int(self.width() - w - 8), int((self.height() - h) / 2), self._chev)
         p.end()
 
 

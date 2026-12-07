@@ -1,4 +1,4 @@
-"""ui/sidebar.py — barra lateral: logo, abrir PDF e biblioteca."""
+"""ui/sidebar.py — barra lateral com abas: Biblioteca e Sumário."""
 from __future__ import annotations
 
 import os
@@ -12,16 +12,20 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
     QToolButton,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from config import C
 from ui.icons import icon
+from ui.toc_window import configure_toc_tree, populate_toc_tree
 from ui.widgets import ElidedLabel
 
-SIDEBAR_WIDTH = 236
+SIDEBAR_WIDTH = 240
 
 
 class _BookRow(QFrame):
@@ -39,8 +43,8 @@ class _BookRow(QFrame):
         pct = (last / total) if total > 0 else 0.0
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 6, 8)
-        lay.setSpacing(5)
+        lay.setContentsMargins(8, 5, 4, 6)
+        lay.setSpacing(3)
 
         top = QHBoxLayout()
         top.setSpacing(6)
@@ -51,7 +55,7 @@ class _BookRow(QFrame):
         rm = QToolButton()
         rm.setObjectName("removeBook")
         rm.setIcon(icon("close", C["text_dim"]))
-        rm.setIconSize(QSize(12, 12))
+        rm.setIconSize(QSize(11, 11))
         rm.setToolTip("Remover da biblioteca")
         rm.setCursor(Qt.CursorShape.PointingHandCursor)
         rm.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -77,7 +81,8 @@ class Sidebar(QWidget):
     open_clicked = Signal()
     book_selected = Signal(str)
     book_removed = Signal(str)
-    tab_changed = Signal()
+    tab_changed = Signal()              # Lendo / Lidos
+    toc_page_chosen = Signal(int)       # página do sumário, base 1
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -88,50 +93,63 @@ class Sidebar(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Logo
-        logo = QHBoxLayout()
-        logo.setContentsMargins(20, 24, 20, 18)
-        logo.setSpacing(10)
-        bar = QFrame()
-        bar.setObjectName("accentBar")
-        bar.setFixedSize(3, 34)
-        text = QVBoxLayout()
-        text.setSpacing(0)
-        name = QLabel("LER COMIGO")
-        name.setObjectName("logo")
-        tag = QLabel("pdf audiobook")
-        tag.setObjectName("tagline")
-        text.addWidget(name)
-        text.addWidget(tag)
-        logo.addWidget(bar)
-        logo.addLayout(text)
-        logo.addStretch(1)
-        root.addLayout(logo)
+        # Abas do painel: Biblioteca | Sumário
+        tabs = QHBoxLayout()
+        tabs.setContentsMargins(8, 4, 8, 0)
+        tabs.setSpacing(2)
+        self._panel_group = QButtonGroup(self)
+        self._panel_group.setExclusive(True)
+        self._panel_btns: dict[str, QPushButton] = {}
+        for key, label in (("library", "Biblioteca"), ("toc", "Sumário")):
+            b = QPushButton(label)
+            b.setObjectName("sideTab")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self._panel_group.addButton(b)
+            tabs.addWidget(b)
+            self._panel_btns[key] = b
+        tabs.addStretch(1)
+        self._panel_btns["library"].setChecked(True)
+        root.addLayout(tabs)
 
         sep = QFrame()
         sep.setObjectName("separator")
         sep.setFixedHeight(1)
         root.addWidget(sep)
 
-        # Abrir PDF
-        add = QPushButton("  Abrir PDF")
-        add.setObjectName("primary")
-        add.setIcon(icon("plus", C["on_accent"]))
-        add.setIconSize(QSize(16, 16))
+        self._stack = QStackedWidget()
+        root.addWidget(self._stack, 1)
+        self._stack.addWidget(self._build_library())
+        self._stack.addWidget(self._build_toc())
+        self._panel_btns["library"].clicked.connect(lambda: self.show_panel("library"))
+        self._panel_btns["toc"].clicked.connect(lambda: self.show_panel("toc"))
+
+    # — construção ————————————————————————————————————————
+    def _build_library(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        add = QPushButton("  Abrir PDF…")
+        add.setObjectName("ghost")
+        add.setIcon(icon("folder", C["text_soft"]))
+        add.setIconSize(QSize(15, 15))
         add.setCursor(Qt.CursorShape.PointingHandCursor)
         add.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         add.setToolTip("Abrir PDF  (Ctrl+O)")
         add.clicked.connect(self.open_clicked)
         holder = QVBoxLayout()
-        holder.setContentsMargins(16, 14, 16, 12)
+        holder.setContentsMargins(10, 10, 10, 8)
         holder.addWidget(add)
-        root.addLayout(holder)
+        lay.addLayout(holder)
 
-        # Abas Lendo / Lidos (controle segmentado)
+        # Lendo / Lidos (controle segmentado)
         seg = QFrame()
         seg.setObjectName("segmented")
         seg_lay = QHBoxLayout(seg)
-        seg_lay.setContentsMargins(3, 3, 3, 3)
+        seg_lay.setContentsMargins(2, 2, 2, 2)
         seg_lay.setSpacing(2)
         self._tab_group = QButtonGroup(self)
         self._tab_group.setExclusive(True)
@@ -148,21 +166,69 @@ class Sidebar(QWidget):
         self._tabs["Lendo"].setChecked(True)
         self._tab_group.buttonClicked.connect(lambda _b: self.tab_changed.emit())
         seg_holder = QVBoxLayout()
-        seg_holder.setContentsMargins(16, 0, 16, 8)
+        seg_holder.setContentsMargins(10, 0, 10, 6)
         seg_holder.addWidget(seg)
-        root.addLayout(seg_holder)
+        lay.addLayout(seg_holder)
 
-        # Lista de livros
         self._list = QWidget()
         self._list_lay = QVBoxLayout(self._list)
-        self._list_lay.setContentsMargins(8, 0, 8, 12)
-        self._list_lay.setSpacing(2)
+        self._list_lay.setContentsMargins(6, 0, 6, 10)
+        self._list_lay.setSpacing(1)
         self._list_lay.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(self._list)
-        root.addWidget(scroll, 1)
+        lay.addWidget(scroll, 1)
+        return page
+
+    def _build_toc(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self._toc_tree = QTreeWidget()
+        self._toc_tree.setObjectName("tocTree")
+        configure_toc_tree(self._toc_tree)
+        self._toc_tree.itemClicked.connect(self._on_toc_click)
+        lay.addWidget(self._toc_tree, 1)
+
+        self._toc_empty = QLabel("Nenhum livro aberto.")
+        self._toc_empty.setObjectName("muted")
+        self._toc_empty.setWordWrap(True)
+        self._toc_empty.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self._toc_empty.setContentsMargins(14, 12, 14, 0)
+        lay.addWidget(self._toc_empty)
+        self._toc_tree.setVisible(False)
+        return page
+
+    # — internos ——————————————————————————————————————————
+    def _on_toc_click(self, item: QTreeWidgetItem, _col: int):
+        page = item.data(0, Qt.ItemDataRole.UserRole)
+        if page:
+            self.toc_page_chosen.emit(int(page))
+
+    # — API ——————————————————————————————————————————————
+    def show_panel(self, name: str):
+        """name = "library" | "toc"."""
+        if name not in self._panel_btns:
+            return
+        self._panel_btns[name].setChecked(True)
+        self._stack.setCurrentIndex(0 if name == "library" else 1)
+
+    def set_toc(self, toc, has_book: bool = True):
+        if toc:
+            populate_toc_tree(self._toc_tree, toc)
+            self._toc_tree.setVisible(True)
+            self._toc_empty.setVisible(False)
+            return
+        self._toc_tree.clear()
+        self._toc_tree.setVisible(False)
+        self._toc_empty.setText(
+            "Este PDF não possui sumário embutido (marcadores/bookmarks)."
+            if has_book else "Nenhum livro aberto.")
+        self._toc_empty.setVisible(True)
 
     def current_tab(self) -> str:
         return "Lidos" if self._tabs["Lidos"].isChecked() else "Lendo"
@@ -177,7 +243,7 @@ class Sidebar(QWidget):
         if not books:
             empty = QLabel("Nenhum livro.")
             empty.setObjectName("muted")
-            empty.setContentsMargins(12, 8, 0, 0)
+            empty.setContentsMargins(8, 8, 0, 0)
             self._list_lay.insertWidget(0, empty)
             return
         for i, (path, meta) in enumerate(books):

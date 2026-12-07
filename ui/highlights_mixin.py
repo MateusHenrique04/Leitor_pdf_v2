@@ -20,6 +20,7 @@ class HighlightsMixin:
         """Liga/desliga o modo de seleção de grifo."""
         self._hl_mode = on
         self.view.set_hl_mode(on)
+        self.topbar.set_select_mode(on)
         self.right_panel.set_select_mode(on)
 
     def _on_selection(self, x0: float, y0: float, x1: float, y1: float):

@@ -205,7 +205,20 @@ class RightPanel(QWidget):
 
     # — API ——————————————————————————————————————————————
     def set_voice(self, name: str):
-        self._voice_btn.set_index(self._voice_names.index(name))
+        if name in self._voice_names:
+            self._voice_btn.set_index(self._voice_names.index(name))
+
+    def set_speed(self, label: str):
+        if label in SPEEDS:
+            for button in self._speed_group.buttons():
+                button.setChecked(button.text() == label)
+
+    def set_volume(self, volume: float):
+        value = int(round(max(0.0, min(1.0, volume)) * 100))
+        self._vol.blockSignals(True)
+        self._vol.setValue(value)
+        self._vol.blockSignals(False)
+        self._vol_lbl.setText(f"{value}%")
 
     def set_select_mode(self, on: bool):
         self._btn_select.blockSignals(True)
