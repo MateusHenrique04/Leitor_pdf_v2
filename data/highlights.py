@@ -29,6 +29,7 @@ usuário fechar o app normalmente para não serem perdidos em um crash.
 """
 import logging
 import uuid
+from datetime import datetime
 
 import config
 from data._jsonio import load_json, save_json
@@ -60,12 +61,14 @@ def _load() -> dict:
     return _cache
 
 
-def save_to_disk() -> None:
-    """Salva os grifos do cache em memória para o disco."""
-    global _cache
-    if _cache is not None:
-        if not save_json(config.HIGHLIGHTS_FILE, _cache):
-            log.error("Grifos não puderam ser salvos — alterações podem ser perdidas.")
+def save_to_disk() -> bool:
+    """Salva o cache em disco. Retorna False se a gravação falhar."""
+    if _cache is None:
+        return True
+    ok = save_json(config.HIGHLIGHTS_FILE, _cache)
+    if not ok:
+        log.error("Grifos não puderam ser salvos — alterações podem ser perdidas.")
+    return ok
 
 
 # ── API pública ────────────────────────────────────────────────────────────────
@@ -104,6 +107,33 @@ def add(book_path: str, page: int, x0: float, y0: float,
     })
     save_to_disk()
     return new_id
+
+
+def add_text_highlight(book_path: str, page: int, text: str, spans: list[dict],
+                       color: str = config.DEFAULT_HIGHLIGHT_COLOR,
+                       opacity: float = 0.35) -> str | None:
+    """Grifo por seleção de texto. Retorna o id, ou None se já existia.
+    Lança OSError (sem alterar nada) se não der para salvar."""
+    if not spans:
+        raise ValueError("grifo sem spans")
+    page_list = _load().setdefault(book_path, {}).setdefault(str(page), [])
+    spans = [dict(s) for s in spans]
+    if any(h.get("spans") == spans for h in page_list):
+        return None
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    record = {
+        "id": uuid.uuid4().hex, "kind": "manual", "text": text, "spans": spans,
+        # caixa envolvente: mantém compatível quem ainda lê x0..y1
+        "x0": min(s["x0"] for s in spans), "y0": min(s["y0"] for s in spans),
+        "x1": max(s["x1"] for s in spans), "y1": max(s["y1"] for s in spans),
+        "color": color, "opacity": opacity, "note": "",
+        "created_at": now, "updated_at": now,
+    }
+    page_list.append(record)
+    if not save_to_disk():
+        page_list.remove(record)
+        raise OSError("não foi possível gravar o arquivo de grifos")
+    return record["id"]
 
 
 def delete(book_path: str, page: int, highlight_id: str) -> None:

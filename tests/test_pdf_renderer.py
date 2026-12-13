@@ -322,3 +322,20 @@ def test_word_rects_fora_do_intervalo_e_apos_close(sample_pdf_path):
     assert r.word_rects(-1) == []
     r.close()
     assert r.word_rects(0) == []
+
+
+def test_select_text_palavras_inteiras_em_varias_linhas_e_ordem_inversa(sample_pdf_path):
+    r = PDFRenderer(sample_pdf_path)
+    rects = dict(r.word_rects(0))
+
+    def mid(word):
+        b = rects[word]
+        return ((b["x0"] + b["x1"]) / 2, (b["y0"] + b["y1"]) / 2)
+
+    sel = r.select_text(0, mid("telhado"), mid("se"))
+    assert sel.text == "telhado quente.\nEle nao se"
+    assert len(sel.spans) == 2
+    assert r.select_text(0, mid("se"), mid("telhado")) == sel
+    assert r.select_text(0, (500, 700), mid("se")) is None
+    assert r.select_text(99, (0, 0), (1, 1)) is None
+    r.close()

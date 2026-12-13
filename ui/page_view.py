@@ -20,7 +20,16 @@ import logging
 import math
 import threading
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QFrame,
@@ -57,7 +66,8 @@ class _HighlightItem(QGraphicsRectItem):
 class PageView(QGraphicsView):
     clicked = Signal(float, float, QPoint)        # x, y em pontos PDF + posição global
     right_clicked = Signal(float, float)
-    selected = Signal(float, float, float, float)  # retângulo selecionado (pontos PDF)
+    selected = Signal(object, QPoint)             # TextSelection + posição global
+    no_text = Signal()                            # arrasto em página sem texto
     page_step = Signal(int)                       # roda do mouse sem o que rolar: ±1
     zoom_changed = Signal(float)
     _rendered = Signal(int, int, float, QImage)   # token, página, escala, imagem
@@ -93,10 +103,8 @@ class PageView(QGraphicsView):
         self._scene.addItem(self._pix)
 
         self._layers: dict[int, list[_HighlightItem]] = {
-            _Z_SAVED: [], _Z_SEARCH: [], _Z_CHUNK: [], _Z_WORD: [],
+            _Z_SAVED: [], _Z_SEARCH: [], _Z_CHUNK: [], _Z_WORD: [], _Z_SELECTION: [],
         }
-        self._sel_item: QGraphicsRectItem | None = None
-        self._sel_color = C["info"]
 
         # Estado
         self._renderer = None
@@ -108,11 +116,11 @@ class PageView(QGraphicsView):
         self._scale = 1.0          # px lógicos por ponto PDF (ajuste × zoom)
         self._pix_scale = 0.0      # px por ponto da imagem atualmente exibida
         self._token = 0
-        self._hl_mode = False
+        self._anchor: tuple[float, float] | None = None   # início da seleção
+        self._selection = None
         self._press: QPoint | None = None
         self._pan_last: QPoint | None = None
         self._moved = False
-        self._sel_origin = QPointF()
         self._zoom_accum = 0
 
         self._render_timer = QTimer(self)
@@ -154,6 +162,7 @@ class PageView(QGraphicsView):
         o papel branco já aparece no mesmo instante, sem piscar."""
         self._renderer = renderer
         self._page = n
+        self.clear_selection()
         self._pw, self._ph = renderer.page_size(n)
         m = PAGE_MARGIN_PT
         self._scene.setSceneRect(QRectF(-m, -m, self._pw + 2 * m, self._ph + 2 * m))
@@ -320,6 +329,8 @@ class PageView(QGraphicsView):
         Só rola quando o grifo sai da faixa confortável da tela — e então o
         leva a ~40% da altura. A versão antiga recentralizava a cada
         palavra, e o texto ficava balançando sem parar."""
+        if self._anchor is not None:     # não rola no meio de uma seleção
+            return
         p = self.mapFromScene(QPointF((h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2))
         vh = self.viewport().height()
         vw = self.viewport().width()
@@ -339,23 +350,13 @@ class PageView(QGraphicsView):
     # Seleção de grifo manual
     # ──────────────────────────────────────────────────────────────
 
-    def set_hl_mode(self, on: bool):
-        self._hl_mode = on
-        self._cancel_selection()
-        self._update_cursor()
-
-    def set_selection_color(self, color: str):
-        self._sel_color = color
-
-    def _cancel_selection(self):
-        if self._sel_item is not None:
-            self._scene.removeItem(self._sel_item)
-            self._sel_item = None
+    def clear_selection(self):
+        self._anchor = None
+        self._selection = None
+        self._set_layer(_Z_SELECTION, [])
 
     def _update_cursor(self):
-        if self._hl_mode:
-            cur = Qt.CursorShape.CrossCursor
-        elif self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0:
+        if self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0:
             cur = Qt.CursorShape.OpenHandCursor
         else:
             cur = Qt.CursorShape.ArrowCursor
@@ -411,15 +412,12 @@ class PageView(QGraphicsView):
             self._press = event.position().toPoint()
             self._pan_last = self._press
             self._moved = False
-            if self._hl_mode and self._page >= 0:
-                self._sel_origin = self._pdf_point(self._press)
-                self._cancel_selection()
-                pen = QPen(QColor(self._sel_color), 2, Qt.PenStyle.DashLine)
-                pen.setCosmetic(True)
-                self._sel_item = QGraphicsRectItem(QRectF(self._sel_origin, self._sel_origin))
-                self._sel_item.setPen(pen)
-                self._sel_item.setZValue(_Z_SELECTION)
-                self._scene.addItem(self._sel_item)
+            self.clear_selection()
+            if self._renderer is not None and self._page >= 0:
+                p = self._pdf_point(self._press)
+                # Sobre uma palavra o arrasto seleciona; fora dela, faz pan.
+                if self._renderer.has_word_at(self._page, p.x(), p.y()):
+                    self._anchor = (p.x(), p.y())
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton and self._page >= 0:
             p = self._pdf_point(event.position().toPoint())
@@ -435,10 +433,15 @@ class PageView(QGraphicsView):
         pos = event.position().toPoint()
         if (pos - self._press).manhattanLength() > 5:
             self._moved = True
-        if self._hl_mode:
-            if self._sel_item is not None:
-                cur = self._pdf_point(pos)
-                self._sel_item.setRect(QRectF(self._sel_origin, cur).normalized())
+        if self._anchor is not None:
+            if self._moved:
+                end = self._pdf_point(pos)
+                self._selection = self._renderer.select_text(
+                    self._page, self._anchor, (end.x(), end.y()))
+                spans = self._selection.spans if self._selection else []
+                self._set_layer(_Z_SELECTION, [
+                    {**s, "color": "#4A90E2", "opacity": 0.35} for s in spans])
+                self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
         elif self._moved and self._pan_last is not None:
             d = pos - self._pan_last
             self._pan_last = pos
@@ -453,16 +456,16 @@ class PageView(QGraphicsView):
             super().mouseReleaseEvent(event)
             return
         pos = event.position().toPoint()
-        if self._hl_mode:
-            if self._sel_item is not None:
-                r = QRectF(self._sel_origin, self._pdf_point(pos)).normalized()
-                self._cancel_selection()
-                # Seleção minúscula = clique acidental → ignora.
-                if r.width() >= 5 and r.height() >= 3:
-                    self.selected.emit(r.left(), r.top(), r.right(), r.bottom())
+        if self._moved and self._selection is not None:
+            self._anchor = None    # a marca azul fica até o menu fechar
+            self.selected.emit(self._selection, event.globalPosition().toPoint())
         elif not self._moved and self._page >= 0:
+            self._anchor = None
             p = self._pdf_point(pos)
             self.clicked.emit(p.x(), p.y(), event.globalPosition().toPoint())
+        elif (self._renderer is not None and self._page >= 0
+              and not self._renderer.word_rects(self._page)):
+            self.no_text.emit()
         self._press = None
         self._pan_last = None
         self._update_cursor()

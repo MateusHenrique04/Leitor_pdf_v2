@@ -50,7 +50,6 @@ class RightPanel(QWidget):
     speed_changed = Signal(str)
     volume_changed = Signal(float)         # 0.0–1.0
     color_changed = Signal(str)            # rótulo de HIGHLIGHT_COLORS
-    select_toggled = Signal(bool)
     clear_clicked = Signal()
     export_clicked = Signal()
     finished_clicked = Signal()
@@ -163,9 +162,6 @@ class RightPanel(QWidget):
         self._color_btn.changed.connect(lambda i: self.color_changed.emit(self._color_labels[i]))
         grifos.body_layout.addWidget(self._color_btn)
 
-        self._btn_select = _action_button("Selecionar trecho", "pencil", checkable=True)
-        self._btn_select.toggled.connect(self._on_select_toggled)
-        grifos.body_layout.addWidget(self._btn_select)
         btn_clear = _action_button("Limpar página", "trash")
         btn_clear.clicked.connect(self.clear_clicked)
         grifos.body_layout.addWidget(btn_clear)
@@ -197,12 +193,6 @@ class RightPanel(QWidget):
         self._vol_lbl.setText(f"{v}%")
         self.volume_changed.emit(v / 100.0)
 
-    def _on_select_toggled(self, on: bool):
-        self._btn_select.setText("  Cancelar seleção" if on else "  Selecionar trecho")
-        self._btn_select.setIcon(icon("close" if on else "pencil",
-                                      C["on_accent"] if on else C["text_soft"]))
-        self.select_toggled.emit(on)
-
     # — API ——————————————————————————————————————————————
     def set_voice(self, name: str):
         if name in self._voice_names:
@@ -219,14 +209,6 @@ class RightPanel(QWidget):
         self._vol.setValue(value)
         self._vol.blockSignals(False)
         self._vol_lbl.setText(f"{value}%")
-
-    def set_select_mode(self, on: bool):
-        self._btn_select.blockSignals(True)
-        self._btn_select.setChecked(on)
-        self._btn_select.blockSignals(False)
-        self._btn_select.setText("  Cancelar seleção" if on else "  Selecionar trecho")
-        self._btn_select.setIcon(icon("close" if on else "pencil",
-                                      C["on_accent"] if on else C["text_soft"]))
 
     def set_finished(self, finished: bool):
         self._btn_finished.setText(

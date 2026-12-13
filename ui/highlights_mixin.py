@@ -2,11 +2,15 @@ import logging
 import os
 from pathlib import Path
 
-from PySide6.QtWidgets import QFileDialog, QMessageBox
+from PySide6.QtCore import QPoint
+from PySide6.QtGui import QGuiApplication, QKeySequence
+from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
 
 import data.highlights as highlights
-from config import CHUNK_HIGHLIGHT_OPACITY, DEFAULT_HIGHLIGHT_COLOR, C
+from config import CHUNK_HIGHLIGHT_OPACITY, DEFAULT_HIGHLIGHT_COLOR, HIGHLIGHT_COLORS, C
 from core.word_sync import merge_rects_by_line, word_bboxes
+from ui.icons import icon
+from ui.widgets import ask_yes_no
 
 log = logging.getLogger(__name__)
 
@@ -16,25 +20,39 @@ class HighlightsMixin:
     # Grifos permanentes (manuais)
     # ──────────────────────────────────────────────────────────────
 
-    def _set_hl_mode(self, on: bool):
-        """Liga/desliga o modo de seleção de grifo."""
-        self._hl_mode = on
-        self.view.set_hl_mode(on)
-        self.topbar.set_select_mode(on)
-        self.right_panel.set_select_mode(on)
-
-    def _on_selection(self, x0: float, y0: float, x1: float, y1: float):
-        """O usuário soltou um retângulo no modo seleção (pontos PDF)."""
-        if not self.renderer or not self.current_path:
+    def _on_selection(self, selection, global_pos: QPoint):
+        """Menu de cores junto à seleção recém-feita."""
+        path = self.current_path
+        if not self.renderer or not path:
+            self.view.clear_selection()
             return
-        highlights.add(
-            book_path=self.current_path,
-            page=self.current_page + 1,
-            x0=x0, y0=y0, x1=x1, y1=y1,
-            color=self._highlight_color_hex, opacity=0.35,
-        )
-        highlights.save_to_disk()
+        menu = QMenu(self)
+        current = menu.addAction("Grifar com a cor atual")
+        current.setShortcut(QKeySequence("Ctrl+Shift+H"))
+        current.triggered.connect(
+            lambda: self._create_highlight(path, selection, self._highlight_color_hex))
+        menu.addSeparator()
+        for label, color in HIGHLIGHT_COLORS.items():
+            action = menu.addAction(icon("dot", color), label.split(" ", 1)[-1])
+            action.triggered.connect(
+                lambda _=False, c=color: self._create_highlight(path, selection, c))
+        menu.addSeparator()
+        menu.addAction("Copiar texto").triggered.connect(
+            lambda: QGuiApplication.clipboard().setText(selection.text))
+        menu.addAction("Cancelar")
+        menu.aboutToHide.connect(self.view.clear_selection)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(global_pos)
+
+    def _create_highlight(self, path: str, selection, color: str):
+        try:
+            new_id = highlights.add_text_highlight(
+                path, selection.page + 1, selection.text, selection.spans, color=color)
+        except OSError as e:
+            QMessageBox.critical(self, "Grifo não salvo", str(e))
+            return
         self._refresh_saved_highlights()
+        self.transport.show_status("Grifo criado" if new_id else "Trecho já grifado", False)
 
     def _on_right_click(self, pdf_x: float, pdf_y: float):
         """Remove o grifo sob o cursor (botão direito)."""
@@ -42,7 +60,10 @@ class HighlightsMixin:
             return
         for h in reversed(highlights.get(self.current_path, self.current_page + 1)):
             # Margem de 2 pontos para facilitar o clique.
-            if h["x0"] - 2 <= pdf_x <= h["x1"] + 2 and h["y0"] - 2 <= pdf_y <= h["y1"] + 2:
+            if any(s["x0"] - 2 <= pdf_x <= s["x1"] + 2 and s["y0"] - 2 <= pdf_y <= s["y1"] + 2
+                   for s in h.get("spans") or [h]):
+                if not ask_yes_no(self, "Remover grifo", "Remover este grifo?"):
+                    return
                 highlights.delete(self.current_path, self.current_page + 1, h["id"])
                 self._refresh_saved_highlights()
                 return
@@ -53,10 +74,11 @@ class HighlightsMixin:
             self.view.set_saved_highlights([])
             return
         self.view.set_saved_highlights([
-            {**h,
+            {**span,
              "color": h.get("color", DEFAULT_HIGHLIGHT_COLOR),
              "opacity": h.get("opacity", 0.35)}
             for h in highlights.get(self.current_path, self.current_page + 1)
+            for span in h.get("spans") or [h]     # sem spans = grifo antigo
         ])
 
     # ──────────────────────────────────────────────────────────────
@@ -188,6 +210,10 @@ class HighlightsMixin:
         """Limpa todos os grifos da página atual."""
         if not self.current_path:
             return
+        count = len(highlights.get(self.current_path, self.current_page + 1))
+        if not count or not ask_yes_no(
+                self, "Limpar página", f"Remover {count} grifo(s) desta página?"):
+            return
         highlights.clear_page(self.current_path, self.current_page + 1)
         self._refresh_saved_highlights()
 
@@ -215,11 +241,13 @@ class HighlightsMixin:
             lines.append(f"## Página {page_num}")
             lines.append("")
             for h in page_highlights:
-                try:
-                    text = self.renderer.text_in_rect(
-                        page_num - 1, h["x0"], h["y0"], h["x1"], h["y1"])
-                except Exception:
-                    text = ""
+                text = h.get("text", "").replace("\n", "\n> ")
+                if not text:
+                    try:
+                        text = self.renderer.text_in_rect(
+                            page_num - 1, h["x0"], h["y0"], h["x1"], h["y1"])
+                    except Exception:
+                        text = ""
                 text = text or "(texto não extraível)"
                 lines.append(f"> {text}")
                 lines.append(f"<!-- cor: {h.get('color', DEFAULT_HIGHLIGHT_COLOR)} -->")

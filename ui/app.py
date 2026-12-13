@@ -162,7 +162,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pending_focus_y: float | None = None
         self._open_token = 0
         self._alive = True                  # False após o fechamento — impede callbacks órfãos
-        self._hl_mode = False
         self._highlight_color_hex = HIGHLIGHT_COLORS[self._pref_highlight_label]
         self._dict_popup = None
 
@@ -253,7 +252,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         row.addWidget(self.right_dock)
         row.addWidget(self.right_handle)
 
-        self.view.set_selection_color(self._highlight_color_hex)
         self.topbar.set_zoom_text(self.view.zoom)
         self.topbar.set_fit_text(self.view.fit_mode)
 
@@ -282,13 +280,14 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.toggle_reading.connect(self._toggle_reading_mode)
         self.topbar.page_committed.connect(self._on_page_seek)
         self.topbar.search_clicked.connect(self._open_search)
-        self.topbar.select_toggled.connect(self._set_hl_mode)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
         self.view.clicked.connect(self._on_word_click)
         self.view.right_clicked.connect(self._on_right_click)
         self.view.selected.connect(self._on_selection)
+        self.view.no_text.connect(lambda: self.transport.show_status(
+            "Este PDF não contém texto selecionável", True))
         self.view.page_step.connect(self._on_page_step)
 
         # Busca
@@ -314,7 +313,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         rp.speed_changed.connect(self._on_speed_changed)
         rp.volume_changed.connect(self._on_volume_changed)
         rp.color_changed.connect(self._on_color_changed)
-        rp.select_toggled.connect(self._set_hl_mode)
         rp.clear_clicked.connect(self._clear_page_highlights)
         rp.export_clicked.connect(self._export_highlights)
         rp.finished_clicked.connect(self._toggle_finished)
@@ -434,7 +432,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     def _on_color_changed(self, label: str):
         self._pref_highlight_label = label
         self._highlight_color_hex = HIGHLIGHT_COLORS[label]
-        self.view.set_selection_color(self._highlight_color_hex)
         prefs.set_value("highlight_color_label", label)
 
     def _on_section_toggle(self, title: str, open_: bool):

@@ -134,3 +134,22 @@ def test_persists_to_disk_after_every_change():
     highlights.clear_book("book.pdf")
     saved = json.loads(config.HIGHLIGHTS_FILE.read_text(encoding="utf-8"))
     assert "book.pdf" not in saved
+
+
+SPANS = [{"x0": 72, "y0": 90, "x1": 200, "y1": 104},
+         {"x0": 72, "y0": 110, "x1": 120, "y1": 124}]
+
+
+def test_add_text_highlight_persiste_texto_e_spans():
+    hid = highlights.add_text_highlight("book.pdf", 1, "duas\nlinhas", SPANS)
+    saved = json.loads(config.HIGHLIGHTS_FILE.read_text(encoding="utf-8"))["book.pdf"]["1"][0]
+    assert (saved["id"], saved["kind"], saved["spans"]) == (hid, "manual", SPANS)
+    assert (saved["x1"], saved["y1"]) == (200, 124)
+    assert highlights.add_text_highlight("book.pdf", 1, "x", SPANS) is None
+
+
+def test_add_text_highlight_falha_ao_salvar_nao_deixa_residuo(monkeypatch):
+    monkeypatch.setattr(highlights, "save_json", lambda *a: False)
+    with pytest.raises(OSError):
+        highlights.add_text_highlight("book.pdf", 1, "x", SPANS)
+    assert highlights.get("book.pdf", 1) == []

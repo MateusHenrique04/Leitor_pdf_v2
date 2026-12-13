@@ -2,7 +2,7 @@
 ui/topbar.py — menu + barra de ferramentas fina (estilo leitor de PDF de desktop).
 
     Arquivo  Exibir  Leitura  Grifos  Ajuda
-    Título do livro …   ‹ [11] / 89 ›  │ − 100% + LARGURA │ 🔍 ✎ │ ⛶
+    Título do livro …   ‹ [11] / 89 ›  │ − 100% + LARGURA │ 🔍 │ ⛶
 
 TopChrome junta o menu e a barra de ferramentas num só bloco, para que o
 SideDock recolha/abra os dois juntos no modo leitura.
@@ -55,7 +55,6 @@ class TopBar(QFrame):
     prev_page = Signal()
     next_page = Signal()
     search_clicked = Signal()
-    select_toggled = Signal(bool)
     page_committed = Signal(int)   # número da página, base 1
 
     def __init__(self, parent=None):
@@ -122,11 +121,7 @@ class TopBar(QFrame):
         # ── Ferramentas ─────────────────────────────────
         self._btn_search = _tool_button("search", "Buscar no documento  (Ctrl+F)")
         self._btn_search.clicked.connect(self.search_clicked)
-        self._btn_select = _tool_button("pencil", "Selecionar trecho para grifar",
-                                        checkable=True)
-        self._btn_select.toggled.connect(self._on_select_toggled)
         row.addWidget(self._btn_search)
-        row.addWidget(self._btn_select)
 
         row.addSpacing(6)
         row.addWidget(_vsep())
@@ -146,10 +141,6 @@ class TopBar(QFrame):
     def _restore_page_text(self):
         # Saiu do campo sem confirmar: volta ao número da página atual.
         self._page_edit.setText(str(self._page) if self._page else "")
-
-    def _on_select_toggled(self, on: bool):
-        self._btn_select.setIcon(icon("pencil", C["red_text"] if on else C["text_soft"]))
-        self.select_toggled.emit(on)
 
     # — API ——————————————————————————————————————————————
     def set_title(self, text: str):
@@ -176,12 +167,6 @@ class TopBar(QFrame):
 
     def set_fit_text(self, mode: str):
         self._fit_btn.setText("LARGURA" if mode == "largura" else "PÁGINA")
-
-    def set_select_mode(self, on: bool):
-        self._btn_select.blockSignals(True)
-        self._btn_select.setChecked(on)
-        self._btn_select.blockSignals(False)
-        self._btn_select.setIcon(icon("pencil", C["red_text"] if on else C["text_soft"]))
 
     def set_reading_active(self, active: bool):
         self._reading_btn.setChecked(active)
