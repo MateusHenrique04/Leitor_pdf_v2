@@ -341,6 +341,6 @@ No projeto desktop: `README.md`, `DOCUMENTACAO_TECNICA.md`, `pyproject.toml`,
 
 Como referência Android, foi consultado
 `DESCRICAO_TECNICA.md` no projeto adjacente
-`Leitor_pdf_v2-feature-versao-mobile-tcc`.
+`Leitor_pdf_v2-feature-versao-mobile`.
 
 Documento criado em `DESCRICAO_TECNICA_DESKTOP.md`, na raiz do projeto desktop.
