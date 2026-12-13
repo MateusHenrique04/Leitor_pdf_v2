@@ -280,14 +280,15 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.toggle_reading.connect(self._toggle_reading_mode)
         self.topbar.page_committed.connect(self._on_page_seek)
         self.topbar.search_clicked.connect(self._open_search)
+        self.topbar.mark_toggled.connect(self.view.set_mark_mode)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
-        self.view.clicked.connect(self._on_word_click)
+        self.view.clicked.connect(self._on_page_click)
         self.view.right_clicked.connect(self._on_right_click)
         self.view.selected.connect(self._on_selection)
         self.view.no_text.connect(lambda: self.transport.show_status(
-            "Este PDF não contém texto selecionável", True))
+            "Este PDF não contém texto selecionável (precisa de OCR)", True))
         self.view.page_step.connect(self._on_page_step)
 
         # Busca
@@ -313,7 +314,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         rp.speed_changed.connect(self._on_speed_changed)
         rp.volume_changed.connect(self._on_volume_changed)
         rp.color_changed.connect(self._on_color_changed)
-        rp.clear_clicked.connect(self._clear_page_highlights)
+        rp.clear_clicked.connect(self._clear_book_highlights)
+        rp.highlight_activated.connect(self._go_to_highlight)
+        rp.filter_changed.connect(self._refresh_highlight_list)
+        rp.undo_clicked.connect(self._undo_highlight)
         rp.export_clicked.connect(self._export_highlights)
         rp.finished_clicked.connect(self._toggle_finished)
         rp.toc_clicked.connect(self._show_toc)
@@ -340,6 +344,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             QShortcut(QKeySequence(seq), self, activated=fn)
 
         sc("Ctrl+F", self._open_search)
+        sc("Ctrl+Z", self._undo_highlight)
+        sc("Ctrl+H", self.topbar.mark_button.toggle)
         sc("Ctrl+O", self._open_file)
         sc("Ctrl+0", self._zoom_reset)
         sc("Ctrl+Shift+F", self._open_focus_dialog)
@@ -397,6 +403,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     def _on_escape(self):
         if self.search_bar.isVisible():
             self._close_search()
+        elif self.topbar.mark_button.isChecked():
+            self.topbar.mark_button.setChecked(False)
 
     # ──────────────────────────────────────────────────────────────
     # PREFERÊNCIAS / AJUSTES
@@ -640,6 +648,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_title("Nenhum livro aberto")
         self.topbar.clear_page()
         self.view.clear()
+        self._refresh_highlight_list()
 
     def _open_file(self):
         if self._focus_active:
@@ -725,6 +734,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_page_range(self.total_pages)
         self._update_finished_btn()
 
+        self._migrate_highlights()
         self._show_page(self.current_page)
         self._start_read_loop()
 

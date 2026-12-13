@@ -339,3 +339,29 @@ def test_select_text_palavras_inteiras_em_varias_linhas_e_ordem_inversa(sample_p
     assert r.select_text(0, (500, 700), mid("se")) is None
     assert r.select_text(99, (0, 0), (1, 1)) is None
     r.close()
+
+
+def test_select_text_duas_colunas_hifen_pagina_girada_e_sem_texto(tmp_path):
+    def build(doc):
+        p = doc.new_page()
+        p.insert_text((72, 72), "esquerda hifeniza-")
+        p.insert_text((72, 90), "cao final")
+        p.insert_text((350, 72), "direita")
+        p = doc.new_page()
+        p.insert_text((72, 72), "girada")
+        p.set_rotation(90)
+        doc.new_page()
+
+    r = PDFRenderer(_save_pdf(tmp_path, "dificil.pdf", build))
+
+    def mid(n, i):
+        x0, y0, x1, y1 = r._words_for_selection(n)[i][:4]
+        return ((x0 + x1) / 2, (y0 + y1) / 2)
+
+    words = [w[4] for w in r._words_for_selection(0)]
+    sel = r.select_text(0, mid(0, 0), mid(0, words.index("final")))
+    assert sel.text == "esquerda hifenizacao final"
+    assert r.select_text(1, mid(1, 0), mid(1, 0)).text == "girada"
+    assert mid(1, 0)[0] > r.page_size(1)[0] / 2    # caixa acompanha a rotação
+    assert r.select_text(2, (10, 10), (50, 50)) is None
+    r.close()

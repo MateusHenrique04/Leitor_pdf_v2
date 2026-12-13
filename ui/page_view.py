@@ -118,6 +118,7 @@ class PageView(QGraphicsView):
         self._token = 0
         self._anchor: tuple[float, float] | None = None   # início da seleção
         self._selection = None
+        self.mark_mode = False
         self._press: QPoint | None = None
         self._pan_last: QPoint | None = None
         self._moved = False
@@ -350,13 +351,28 @@ class PageView(QGraphicsView):
     # Seleção de grifo manual
     # ──────────────────────────────────────────────────────────────
 
+    def show_selection(self, spans: list[dict]):
+        self._set_layer(_Z_SELECTION, [{**s, "color": "#4A90E2", "opacity": 0.35} for s in spans])
+
+    def flash(self, spans: list[dict]):
+        """Destaque temporário do grifo escolhido no painel."""
+        self.show_selection(spans)
+        QTimer.singleShot(1500, self, lambda: self._anchor is None and self._set_layer(_Z_SELECTION, []))
+
     def clear_selection(self):
         self._anchor = None
         self._selection = None
         self._set_layer(_Z_SELECTION, [])
 
+    def set_mark_mode(self, on: bool):
+        self.mark_mode = on
+        self.clear_selection()
+        self._update_cursor()
+
     def _update_cursor(self):
-        if self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0:
+        if self.mark_mode:
+            cur = Qt.CursorShape.IBeamCursor
+        elif self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0:
             cur = Qt.CursorShape.OpenHandCursor
         else:
             cur = Qt.CursorShape.ArrowCursor

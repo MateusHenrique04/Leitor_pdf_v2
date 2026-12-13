@@ -8,6 +8,9 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QPushButton,
     QScrollArea,
     QSlider,
@@ -51,6 +54,9 @@ class RightPanel(QWidget):
     volume_changed = Signal(float)         # 0.0–1.0
     color_changed = Signal(str)            # rótulo de HIGHLIGHT_COLORS
     clear_clicked = Signal()
+    highlight_activated = Signal(int, str)
+    filter_changed = Signal()
+    undo_clicked = Signal()
     export_clicked = Signal()
     finished_clicked = Signal()
     toc_clicked = Signal()
@@ -162,7 +168,31 @@ class RightPanel(QWidget):
         self._color_btn.changed.connect(lambda i: self.color_changed.emit(self._color_labels[i]))
         grifos.body_layout.addWidget(self._color_btn)
 
-        btn_clear = _action_button("Limpar página", "trash")
+        self._btn_book = _action_button("Livro inteiro", checkable=True)
+        self._btn_book.toggled.connect(lambda _: self.filter_changed.emit())
+        grifos.body_layout.addWidget(self._btn_book)
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Buscar nos grifos e notas")
+        self._search.setClearButtonEnabled(True)
+        self._search.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._search.textChanged.connect(lambda _: self.filter_changed.emit())
+        grifos.body_layout.addWidget(self._search)
+        self._list = QListWidget()
+        self._list.setFixedHeight(220)
+        self._list.setWordWrap(True)
+        self._list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setStyleSheet(
+            f"QListWidget {{ background: {C['panel_alt']}; color: {C['text_soft']};"
+            f" border: 1px solid {C['border']}; }}"
+            f"QListWidget::item:selected {{ background: {C['select_bg']}; }}")
+        self._list.itemClicked.connect(
+            lambda it: self.highlight_activated.emit(*it.data(Qt.ItemDataRole.UserRole)))
+        grifos.body_layout.addWidget(self._list)
+        btn_undo = _action_button("Desfazer (Ctrl+Z)")
+        btn_undo.clicked.connect(self.undo_clicked)
+        grifos.body_layout.addWidget(btn_undo)
+        btn_clear = _action_button("Excluir todos", "trash")
         btn_clear.clicked.connect(self.clear_clicked)
         grifos.body_layout.addWidget(btn_clear)
         btn_export = _action_button("Exportar grifos", "export")
@@ -209,6 +239,25 @@ class RightPanel(QWidget):
         self._vol.setValue(value)
         self._vol.blockSignals(False)
         self._vol_lbl.setText(f"{value}%")
+
+    def search_term(self) -> str:
+        return self._search.text().strip()
+
+    def whole_book(self) -> bool:
+        return self._btn_book.isChecked()
+
+    def set_highlights(self, items: list[tuple]):
+        """items: (página, id, cor, texto, nota)."""
+        self._list.clear()
+        for page, hid, color, text, note in items:
+            flat = " ".join(text.split()) or "(sem texto)"
+            label = f"p. {page} · {flat[:60]}{'…' if len(flat) > 60 else ''}"
+            if note:
+                label += f"\nNota: {note[:50]}{'…' if len(note) > 50 else ''}"
+            item = QListWidgetItem(icon("dot", color), label)
+            item.setData(Qt.ItemDataRole.UserRole, (page, hid))
+            item.setToolTip(f"{flat}\n\n{note}".strip())
+            self._list.addItem(item)
 
     def set_finished(self, finished: bool):
         self._btn_finished.setText(

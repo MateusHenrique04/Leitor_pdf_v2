@@ -461,7 +461,12 @@ class PDFRenderer:
                 return []
             cached = getattr(self, "_selection_words", None)
             if cached is None or cached[0] != n:
-                words = sorted(self._doc[n].get_text("words"), key=lambda w: w[5:8])
+                page = self._doc[n]
+                # Páginas giradas: leva as caixas para o sistema da imagem exibida.
+                words = sorted(
+                    ((*(fitz.Rect(w[:4]) * page.rotation_matrix), *w[4:])
+                     for w in page.get_text("words")),
+                    key=lambda w: w[5:8])
                 cached = self._selection_words = (n, words)
         return cached[1]
 
@@ -489,7 +494,8 @@ class PDFRenderer:
             lines.setdefault((w[5], w[6]), []).append(w)
         return TextSelection(
             page=n,
-            text="\n".join(" ".join(w[4] for w in ws) for ws in lines.values()),
+            text=re.sub(r"(\w)-\n(?=[a-zß-ÿ])", r"\1",   # une palavra hifenizada
+                        "\n".join(" ".join(w[4] for w in ws) for ws in lines.values())),
             spans=[{"x0": min(w[0] for w in ws), "y0": min(w[1] for w in ws),
                     "x1": max(w[2] for w in ws), "y1": max(w[3] for w in ws)}
                    for ws in lines.values()],

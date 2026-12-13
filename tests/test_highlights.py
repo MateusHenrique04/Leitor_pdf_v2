@@ -153,3 +153,48 @@ def test_add_text_highlight_falha_ao_salvar_nao_deixa_residuo(monkeypatch):
     with pytest.raises(OSError):
         highlights.add_text_highlight("book.pdf", 1, "x", SPANS)
     assert highlights.get("book.pdf", 1) == []
+
+
+def test_update_altera_cor_e_nota_e_desfaz_se_falhar(monkeypatch):
+    hid = highlights.add_text_highlight("book.pdf", 1, "x", SPANS)
+    assert highlights.update("book.pdf", 1, hid, color="#00E676", note="oi")
+    saved = json.loads(config.HIGHLIGHTS_FILE.read_text(encoding="utf-8"))["book.pdf"]["1"][0]
+    assert (saved["color"], saved["note"]) == ("#00E676", "oi")
+    monkeypatch.setattr(highlights, "save_json", lambda *a: False)
+    with pytest.raises(OSError):
+        highlights.update("book.pdf", 1, hid, note="perdida")
+    assert highlights.get("book.pdf", 1)[0]["note"] == "oi"
+
+
+def test_desfazer_criar_editar_e_remover():
+    highlights._undo.clear()
+    hid = highlights.add_text_highlight("u.pdf", 1, "x", SPANS)
+    highlights.update("u.pdf", 1, hid, note="n")
+    highlights.delete("u.pdf", 1, hid)
+    assert highlights.undo("u.pdf") and highlights.get("u.pdf", 1)[0]["note"] == "n"
+    assert highlights.undo("u.pdf") and highlights.get("u.pdf", 1)[0]["note"] == ""
+    assert highlights.undo("u.pdf") and highlights.get("u.pdf", 1) == []
+    assert not highlights.undo("u.pdf")
+
+
+def test_migra_antigos_e_ignora_invalidos():
+    box = {"x0": 1, "y0": 1, "x1": 9, "y1": 9}
+    config.HIGHLIGHTS_FILE.write_text(json.dumps({"m.pdf": {"1": [
+        {**box, "color": "xx", "opacity": 7}, {"id": "ruim"}, "lixo"]}}), encoding="utf-8")
+    assert highlights.migrate_book("m.pdf", lambda *a: "") == 1
+    [h] = highlights.get("m.pdf", 1)
+    assert (h["spans"], h["legacy"], h["opacity"]) == ([box], True, 1.0)
+    assert h["color"] == config.DEFAULT_HIGHLIGHT_COLOR
+    assert highlights.migrate_book("m.pdf", lambda *a: "") == 0
+    assert config.HIGHLIGHTS_FILE.with_suffix(".json.bak").exists()
+
+
+def test_busca_sem_acento_e_exportacao():
+    assert highlights.matches("ACAO", "uma ação", "")
+    assert highlights.matches("nota", "texto", "minha Nota")
+    assert not highlights.matches("zzz", "texto", "")
+    h = {"x0": 0, "y0": 0, "color": "#FFDD00", "note": "ver depois",
+         "created_at": "2026-12-12T10:00:00-03:00"}
+    md = highlights.to_markdown("Livro", [(2, h, "a\nb")], {"#FFDD00": "Amarelo"})
+    for piece in ("## Página 2", "> a\n> b", "*Amarelo · 2026-12-12*", "**Nota:** ver depois"):
+        assert piece in md

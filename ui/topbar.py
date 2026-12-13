@@ -55,6 +55,7 @@ class TopBar(QFrame):
     prev_page = Signal()
     next_page = Signal()
     search_clicked = Signal()
+    mark_toggled = Signal(bool)
     page_committed = Signal(int)   # número da página, base 1
 
     def __init__(self, parent=None):
@@ -122,6 +123,10 @@ class TopBar(QFrame):
         self._btn_search = _tool_button("search", "Buscar no documento  (Ctrl+F)")
         self._btn_search.clicked.connect(self.search_clicked)
         row.addWidget(self._btn_search)
+        self.mark_button = _tool_button(
+            "pencil", "Modo grifar: selecione para grifar na cor atual  (Ctrl+H liga/desliga, Esc sai)", checkable=True)
+        self.mark_button.toggled.connect(self._on_mark_toggled)
+        row.addWidget(self.mark_button)
 
         row.addSpacing(6)
         row.addWidget(_vsep())
@@ -141,6 +146,10 @@ class TopBar(QFrame):
     def _restore_page_text(self):
         # Saiu do campo sem confirmar: volta ao número da página atual.
         self._page_edit.setText(str(self._page) if self._page else "")
+
+    def _on_mark_toggled(self, on: bool):
+        self.mark_button.setIcon(icon("pencil", C["red_text"] if on else C["text_soft"]))
+        self.mark_toggled.emit(on)
 
     # — API ——————————————————————————————————————————————
     def set_title(self, text: str):

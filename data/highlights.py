@@ -27,7 +27,11 @@ Toda função que modifica um grifo salva em disco imediatamente
 usuário fechar o app normalmente para não serem perdidos em um crash.
 `save_to_disk()` continua exposta para quem quiser forçar um flush.
 """
+import copy
 import logging
+import re
+import shutil
+import unicodedata
 import uuid
 from datetime import datetime
 
@@ -39,23 +43,62 @@ log = logging.getLogger(__name__)
 _cache: dict | None = None
 
 
+def _valid(h: dict) -> bool:
+    """Tem id e geometria utilizável. Inválidos ficam no arquivo, só não aparecem."""
+    try:
+        return bool(h.get("id")) and all(
+            float(s["x1"]) > float(s["x0"]) and float(s["y1"]) > float(s["y0"])
+            for s in [h, *(h.get("spans") or [])])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return False
+
+
 def _migrate_missing_ids(data: dict) -> bool:
-    """Dá um id único a grifos de um highlights.json antigo que não têm.
-    Retorna True se algo foi alterado (para o chamador persistir)."""
+    """Cria ids que faltam e corrige cor/opacidade/textos inválidos."""
     changed = False
     for book in data.values():
         for page_list in book.values():
             for h in page_list:
+                before = dict(h)
                 if "id" not in h:
                     h["id"] = uuid.uuid4().hex
-                    changed = True
+                if "color" in h and not re.fullmatch(r"#[0-9A-Fa-f]{6}", str(h["color"])):
+                    h["color"] = config.DEFAULT_HIGHLIGHT_COLOR
+                if "opacity" in h:
+                    try:
+                        h["opacity"] = max(0.0, min(1.0, float(h["opacity"])))
+                    except (TypeError, ValueError):
+                        h["opacity"] = 0.35
+                for key in ("text", "note"):
+                    if key in h and not isinstance(h[key], str):
+                        h[key] = ""
+                changed = changed or h != before
     return changed
+
+
+def _clean_structure(data) -> dict:
+    """Descarta só o que não tem o formato livro → página → lista de grifos."""
+    if not isinstance(data, dict):
+        return {}
+    return {b: {p: [h for h in lst if isinstance(h, dict)]
+                for p, lst in pages.items() if p.isdigit() and isinstance(lst, list)}
+            for b, pages in data.items() if isinstance(pages, dict)}
+
+
+def _backup() -> None:
+    src = config.HIGHLIGHTS_FILE
+    dst = src.with_suffix(".json.bak")
+    if src.exists() and not dst.exists():
+        shutil.copy2(src, dst)
 
 
 def _load() -> dict:
     global _cache
     if _cache is None:
-        _cache = load_json(config.HIGHLIGHTS_FILE, {})
+        raw = load_json(config.HIGHLIGHTS_FILE, {})
+        _cache = _clean_structure(raw)
+        if _cache != raw:
+            _backup()
         if _migrate_missing_ids(_cache):
             save_json(config.HIGHLIGHTS_FILE, _cache)
     return _cache
@@ -76,12 +119,13 @@ def save_to_disk() -> bool:
 def get(book_path: str, page: int) -> list[dict]:
     """Retorna lista de grifos da página (vazia se não houver)."""
     data = _load()
-    return data.get(book_path, {}).get(str(page), [])
+    return [h for h in data.get(book_path, {}).get(str(page), []) if _valid(h)]
 
 
 def all_for_book(book_path: str) -> dict[str, list[dict]]:
     """Retorna todos os grifos do livro, por página (dict vazio se não houver)."""
-    return _load().get(book_path, {})
+    return {p: [h for h in lst if _valid(h)]
+            for p, lst in _load().get(book_path, {}).items()}
 
 
 def add(book_path: str, page: int, x0: float, y0: float,
@@ -94,7 +138,7 @@ def add(book_path: str, page: int, x0: float, y0: float,
     page_list = book.setdefault(str(page), [])
 
     # Evitar duplicação do mesmo retângulo (margem de 1 ponto)
-    for h in page_list:
+    for h in filter(_valid, page_list):
         if (abs(h["x0"] - x0) < 1.0 and abs(h["y0"] - y0) < 1.0 and
             abs(h["x1"] - x1) < 1.0 and abs(h["y1"] - y1) < 1.0):
             return None  # Grifo idêntico já existe
@@ -136,6 +180,22 @@ def add_text_highlight(book_path: str, page: int, text: str, spans: list[dict],
     return record["id"]
 
 
+def update(book_path: str, page: int, highlight_id: str, **changes) -> bool:
+    """Altera cor e/ou nota. Lança OSError (sem alterar nada) se não salvar."""
+    if set(changes) - {"color", "note"}:
+        raise ValueError("só é possível alterar cor e nota")
+    for h in get(book_path, page):
+        if h["id"] == highlight_id:
+            before = dict(h)
+            h.update(changes, updated_at=datetime.now().astimezone().isoformat(timespec="seconds"))
+            if not save_to_disk():
+                h.clear()
+                h.update(before)
+                raise OSError("não foi possível gravar o arquivo de grifos")
+            return True
+    return False
+
+
 def delete(book_path: str, page: int, highlight_id: str) -> None:
     """Remove o grifo pelo id na lista da página e persiste.
 
@@ -166,3 +226,96 @@ def clear_book(book_path: str) -> None:
     if book_path in data:
         data.pop(book_path, None)
         save_to_disk()
+
+
+def migrate_book(book_path: str, extract) -> int:
+    """Converte grifos antigos (só uma caixa) para o formato novo.
+    `extract(pagina_base0, x0, y0, x1, y1)` devolve o texto sob a caixa."""
+    data = _load()
+    old = [(int(p), h) for p, lst in data.get(book_path, {}).items()
+           for h in lst if _valid(h) and "kind" not in h]
+    if not old:
+        return 0
+    before = copy.deepcopy(data[book_path])
+    _backup()
+    now = datetime.now().astimezone().isoformat(timespec="seconds")
+    for page, h in old:
+        try:
+            text = extract(page - 1, h["x0"], h["y0"], h["x1"], h["y1"])
+        except Exception:
+            text = ""
+        h.update(kind="manual", text=h.get("text") or text, note=h.get("note", ""),
+                 spans=h.get("spans") or [{k: h[k] for k in ("x0", "y0", "x1", "y1")}])
+        h.setdefault("created_at", now)
+        h.setdefault("updated_at", now)
+        if not h["text"]:
+            h["legacy"] = True
+    if not save_to_disk():
+        data[book_path] = before
+        raise OSError("não foi possível salvar a migração dos grifos")
+    return len(old)
+
+
+# ── Desfazer (só durante a sessão) ─────────────────────────────
+
+_undo: list[tuple[str, dict]] = []
+
+
+def _undoable(fn):
+    def wrapper(book_path, *args, **kwargs):
+        before = copy.deepcopy(_load().get(book_path, {}))
+        result = fn(book_path, *args, **kwargs)
+        if _load().get(book_path, {}) != before:
+            _undo.append((book_path, before))
+            del _undo[:-30]
+        return result
+    return wrapper
+
+
+def undo(book_path: str) -> bool:
+    """Desfaz a última alteração deste livro. False se não houver."""
+    for i in range(len(_undo) - 1, -1, -1):
+        if _undo[i][0] != book_path:
+            continue
+        data = _load()
+        current = data.get(book_path, {})
+        data[book_path] = copy.deepcopy(_undo[i][1])
+        if not save_to_disk():
+            data[book_path] = current
+            raise OSError("não foi possível salvar o arquivo de grifos")
+        del _undo[i]
+        return True
+    return False
+
+
+add = _undoable(add)
+add_text_highlight = _undoable(add_text_highlight)
+update = _undoable(update)
+delete = _undoable(delete)
+clear_page = _undoable(clear_page)
+clear_book = _undoable(clear_book)
+
+
+def matches(term: str, *fields: str) -> bool:
+    """Busca sem diferenciar maiúsculas nem acentos."""
+    def fold(s: str) -> str:
+        s = unicodedata.normalize("NFKD", " ".join(s.split()).casefold())
+        return "".join(c for c in s if not unicodedata.combining(c))
+    return fold(term) in fold(" ".join(fields))
+
+
+def to_markdown(title: str, items: list[tuple[int, dict, str]], color_names: dict) -> str:
+    """items: (página, grifo, texto)."""
+    lines = [f"# Grifos — {title}", "", f"{len(items)} grifo(s)", ""]
+    last_page = None
+    for page, h, text in sorted(items, key=lambda i: (i[0], i[1]["y0"], i[1]["x0"])):
+        if page != last_page:
+            lines += [f"## Página {page}", ""]
+            last_page = page
+        lines += [f"> {line}" for line in (text or "(texto não extraível)").split("\n")]
+        details = [color_names.get(h.get("color"), h.get("color", "")),
+                   h.get("created_at", "")[:10]]
+        lines += ["", "*" + " · ".join(d for d in details if d) + "*", ""]
+        if h.get("note"):
+            lines += [f"**Nota:** {h['note']}", ""]
+    return "\n".join(lines)
