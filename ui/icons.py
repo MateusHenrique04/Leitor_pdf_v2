@@ -67,6 +67,9 @@ _ICONS: dict[str, tuple[str, str]] = {
     "volume":     (_STROKE, '<polygon points="11,5 6,9 2,9 2,15 6,15 11,19"/>'
                             '<path d="M15.5 8.5a5 5 0 0 1 0 7"/>'
                             '<path d="M19 5a10 10 0 0 1 0 14"/>'),
+    "bookmark":   (_STROKE, '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'),
+    "more":       (_FILL, '<circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/>'
+                          '<circle cx="19" cy="12" r="1.9"/>'),
     "chevs_down": (_STROKE, '<polyline points="6,5 12,11 18,5"/>'
                             '<polyline points="6,13 12,19 18,13"/>'),
 }

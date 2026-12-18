@@ -24,7 +24,7 @@ def book_key_cached(caminho_pdf, arquivo_cache="book_keys.json"):
     assinatura = {"size": st.st_size, "mtime": int(st.st_mtime)}
 
     try:
-        with open(arquivo_cache, "r", encoding="utf-8") as f:
+        with open(arquivo_cache, encoding="utf-8") as f:
             cache = json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         cache = {}

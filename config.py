@@ -50,6 +50,7 @@ HIGHLIGHTS_FILE = BASE / "highlights.json"
 PREFS_FILE      = BASE / "prefs.json"
 GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
+COVERS_DIR      = BASE / ".covers"      # capas em cache da tela de biblioteca
 
 # ──────────────────────────────────────────────────────────────────
 # Cores — única fonte de verdade para toda a UI. Não hardcode hex

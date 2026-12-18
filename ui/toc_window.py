@@ -1,11 +1,20 @@
-"""ui/toc_window.py — sumário (TOC) do PDF, mostrado na aba "Sumário" da lateral."""
+"""ui/toc_window.py — sumário (TOC) do PDF, num popup ancorado ao botão da barra superior."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont
-from PySide6.QtWidgets import QHeaderView, QMessageBox, QTreeWidget, QTreeWidgetItem
+from PySide6.QtWidgets import (
+    QFrame,
+    QHeaderView,
+    QLabel,
+    QMessageBox,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+)
 
 from config import C
+from ui.widgets import show_popup_below
 
 
 def configure_toc_tree(tree: QTreeWidget):
@@ -46,23 +55,79 @@ def populate_toc_tree(tree: QTreeWidget, toc: list[tuple[int, str, int]]):
     tree.expandAll()
 
 
+class TocPopup(QFrame):
+    """Sumário em popup: abre sob o botão da barra superior e fecha ao
+    escolher um capítulo ou clicar fora."""
+
+    page_chosen = Signal(int)           # página, base 1
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.WindowType.Popup)
+        self.setObjectName("popupPanel")
+        self.setFixedSize(380, 480)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setSpacing(4)
+
+        head = QLabel("SUMÁRIO")
+        head.setObjectName("sectionLabel")
+        head.setContentsMargins(8, 6, 8, 2)
+        lay.addWidget(head)
+
+        self._tree = QTreeWidget()
+        self._tree.setObjectName("tocTree")
+        configure_toc_tree(self._tree)
+        self._tree.itemClicked.connect(self._on_click)
+        lay.addWidget(self._tree, 1)
+
+        self._empty = QLabel("Nenhum livro aberto.")
+        self._empty.setObjectName("muted")
+        self._empty.setWordWrap(True)
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        self._empty.setContentsMargins(8, 8, 8, 0)
+        lay.addWidget(self._empty)
+        self._tree.setVisible(False)
+
+    def _on_click(self, item: QTreeWidgetItem, _col: int):
+        page = item.data(0, Qt.ItemDataRole.UserRole)
+        if page:
+            self.hide()
+            self.page_chosen.emit(int(page))
+
+    def set_toc(self, toc, has_book: bool = True):
+        if toc:
+            populate_toc_tree(self._tree, toc)
+            self._tree.setVisible(True)
+            self._empty.setVisible(False)
+            return
+        self._tree.clear()
+        self._tree.setVisible(False)
+        self._empty.setText(
+            "Este PDF não possui sumário embutido (marcadores/bookmarks)."
+            if has_book else "Nenhum livro aberto.")
+        self._empty.setVisible(True)
+
+    def popup_below(self, anchor):
+        show_popup_below(self, anchor)
+
+
 class TocMixin:
     def _show_toc(self):
-        """Mostra o sumário embutido no PDF (aba "Sumário" da lateral)."""
+        """Abre o sumário embutido no PDF (popup sob o botão da barra superior)."""
         if not self.renderer:
             QMessageBox.information(self, "Sumário", "Nenhum livro aberto.")
             return
-        self._show_side_panel("toc")
+        self.toc_popup.popup_below(self.topbar.toc_button)
 
     def _load_toc(self):
-        """Carrega o sumário do livro aberto na lateral (ou limpa)."""
+        """Carrega o sumário do livro aberto no popup (ou limpa)."""
         toc = []
         if self.renderer:
             try:
                 toc = self.renderer.get_toc() or []
             except Exception:
                 toc = []
-        self.sidebar.set_toc(toc, has_book=self.renderer is not None)
+        self.toc_popup.set_toc(toc, has_book=self.renderer is not None)
 
     def _goto_page_from_toc(self, page_1based: int):
         self.current_page = max(0, min(page_1based - 1, self.total_pages - 1))

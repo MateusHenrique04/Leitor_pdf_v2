@@ -151,23 +151,23 @@ class FocusMixin:
         m, s = divmod(remaining, 60)
         h, m2 = divmod(m, 60)
         txt = f"{h}h {m2:02d}m {s:02d}s" if h else f"{m:02d}:{s:02d}"
-        self.statusbar.set_focus_text(f"foco  {txt}")
-        # A barra de status some no modo leitura; o título da janela não.
+        self._set_focus_text(f"foco  {txt}")
+        # A barra superior some no modo leitura; o título da janela não.
         self.setWindowTitle(f"LER COMIGO  ·  foco {txt}")
 
     def _focus_end_naturally(self):
         self._focus_active = False
         self._focus_timer.stop()
         self._ui_focus_active(False)
-        self.statusbar.set_focus_text("✓ Foco concluído!")
-        QTimer.singleShot(5000, lambda: self.statusbar.set_focus_text(""))
+        self._set_focus_text("✓ Foco concluído!")
+        QTimer.singleShot(5000, lambda: self._set_focus_text(""))
         self.setWindowTitle("LER COMIGO  ✓ Foco concluído!")
         QTimer.singleShot(4000, lambda: self.setWindowTitle("LER COMIGO"))
 
     def _focus_cancel(self):
         self._focus_active = False
         self._focus_timer.stop()
-        self.statusbar.set_focus_text("")
+        self._set_focus_text("")
         self._ui_focus_active(False)
         self.setWindowTitle("LER COMIGO")
 

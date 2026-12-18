@@ -220,6 +220,20 @@ class CollapsibleSection(QWidget):
         self._header.set_open(self._open)
 
 
+def show_popup_below(popup: QWidget, anchor: QWidget, gap: int = 4) -> None:
+    """Mostra `popup` (janela Qt.Popup) logo abaixo de `anchor`, alinhado à
+    borda direita dele e sempre dentro da tela."""
+    popup.adjustSize()
+    pos = anchor.mapToGlobal(QPoint(anchor.width() - popup.width(), anchor.height() + gap))
+    screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
+    area = screen.availableGeometry()
+    x = max(area.left() + 4, min(pos.x(), area.right() - popup.width() - 4))
+    y = max(area.top() + 4, min(pos.y(), area.bottom() - popup.height() - 4))
+    popup.move(x, y)
+    popup.show()
+    popup.raise_()
+
+
 def ask_yes_no(parent, title: str, text: str, *, warning: bool = True) -> bool:
     """Pergunta Sim/Não em português (o padrão do Qt sai em inglês)."""
     from PySide6.QtWidgets import QMessageBox

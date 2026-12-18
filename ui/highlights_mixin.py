@@ -156,8 +156,8 @@ class HighlightsMixin:
         items = []
         if self.current_path:
             book = highlights.all_for_book(self.current_path)
-            term = self.right_panel.search_term()      # buscar vale no livro todo
-            pages = (sorted(book, key=int) if term or self.right_panel.whole_book()
+            term = self.hl_panel.search_term()      # buscar vale no livro todo
+            pages = (sorted(book, key=int) if term or self.hl_panel.whole_book()
                      else [str(self.current_page + 1)])
             for p in pages:
                 for h in sorted(book.get(p, []), key=lambda h: (h["y0"], h["x0"])):
@@ -165,7 +165,7 @@ class HighlightsMixin:
                     if not term or highlights.matches(term, text, note):
                         items.append((int(p), h["id"],
                                       h.get("color", DEFAULT_HIGHLIGHT_COLOR), text, note))
-        self.right_panel.set_highlights(items)
+        self.hl_panel.set_highlights(items)
 
     def _go_to_highlight(self, page: int, hid: str):
         h = next((h for h in highlights.get(self.current_path, page) if h["id"] == hid), None)

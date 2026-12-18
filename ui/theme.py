@@ -134,6 +134,18 @@ QPushButton#sideTab:checked {{
     color: {c['text']}; border-bottom: 2px solid {c['red']}; background: transparent;
 }}
 
+/* Popups ancorados à barra superior (sumário, grifos) */
+QFrame#popupPanel {{
+    background: {c['panel_alt2']}; border: 1px solid {c['border_soft']};
+    border-top: 3px solid {c['red']};
+}}
+QFrame#popupPanel QTreeWidget#tocTree {{ background: transparent; }}
+
+/* Tela de biblioteca (grade de capas) */
+QWidget#library {{ background: {c['bg']}; }}
+QLabel#libTitle {{ font-size: 22px; font-weight: 700; }}
+QListWidget#bookGrid {{ background: transparent; border: none; }}
+
 QFrame#bookRow {{ background: transparent; border-radius: 4px; }}
 QFrame#bookRow:hover {{ background: {c['panel_alt']}; }}
 QLabel#bookName {{ color: {c['text_soft']}; font-size: 12px; }}
