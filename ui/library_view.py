@@ -312,19 +312,12 @@ class LibraryView(QWidget):
         title.setObjectName("libTitle")
         self._count = QLabel("")
         self._count.setObjectName("muted")
-        self._back = QPushButton()
-        self._back.setObjectName("primary")
-        self._back.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._back.clicked.connect(self.back_requested)
-        self._back.hide()
 
         head = QHBoxLayout()
         head.setSpacing(10)
         head.addWidget(title)
         head.addWidget(self._count, 0, Qt.AlignmentFlag.AlignBottom)
         head.addStretch(1)
-        head.addWidget(self._back)
 
         seg = QFrame()
         seg.setObjectName("segmented")
@@ -467,13 +460,8 @@ class LibraryView(QWidget):
         self._rebuild()
 
     def set_current_book(self, title: str | None):
-        """Mostra (ou esconde) o botão que volta ao livro aberto."""
-        if title:
-            shown = title if len(title) <= 34 else title[:33] + "…"
-            self._back.setText(f"Continuar: {shown}")
-            self._back.show()
-        else:
-            self._back.hide()
+        """Mantido por compatibilidade; o card 'Continuar lendo' substituiu o botão."""
+        pass
 
     def focus_search(self):
         self._search.setFocus()

@@ -31,10 +31,12 @@ Estrutura principal:
 | `config.py` | Preferencias padrao, paleta, fontes, vozes, velocidades e caminhos. |
 | `ui/app.py` | Compoe a janela, conecta acoes, abre PDFs e coordena o ciclo de vida. |
 | `ui/reading.py` | Loop de leitura, navegacao por trecho e sincronizacao da palavra. |
-| `ui/page_view.py` | Exibição da página (`QGraphicsView`), zoom, pan, camadas de grifo e seleção de texto. |
-| `ui/sidebar.py`, `ui/topbar.py`, `ui/transport.py`, `ui/right_panel.py` | Biblioteca/sumário lateral, barra de ferramentas, barra de reprodução e painel de ajustes. |
-| `ui/search.py`, `ui/dict_popup.py`, `ui/toc_window.py`, `ui/focus_dialog.py` | Busca (`Ctrl+F`), popup de dicionário, sumário e modo foco. |
-| `ui/collapsible.py`, `ui/widgets.py`, `ui/icons.py`, `ui/theme.py` | Docks recolhíveis, componentes reutilizáveis, ícones SVG e QSS/paleta. |
+| `ui/page_view.py` | Exibição da página (`QGraphicsView`), ajuste em coluna (`860 px` máx.)/largura/página inteira, sombra, temas de página (`Original`/`Sépia`/`Escuro`), zoom, pan, camadas de grifo arredondadas (karaokê animado) e seleção de texto. |
+| `ui/library_view.py` | Tela de biblioteca em grade com capas em cache (`.covers/`), card "Continuar lendo", etiqueta `✓ Lido`, filtros, ordenação e busca. |
+| `ui/topbar.py`, `ui/transport.py` | Barra superior em 3 zonas (contexto/capítulo, navegação centralizada, ferramentas + menu `⋯`) e player em pílula centralizada com play circular e marcadores de capítulo na timeline. |
+| `ui/appearance_popup.py`, `ui/highlights_popup.py`, `ui/toc_window.py` | Popovers ancorados à barra superior: menu `Aa` (tema da página, ajuste, zoom e cor do grifo de leitura), grifos manuais (cor inline, busca, filtro, desfazer, exportar) e sumário (TOC). |
+| `ui/search.py`, `ui/dict_popup.py`, `ui/focus_dialog.py` | Busca (`Ctrl+F`), popup de dicionário e modo foco. |
+| `ui/collapsible.py`, `ui/widgets.py`, `ui/icons.py`, `ui/theme.py` | Dock superior recolhível, `ClickSlider` com marcadores de capítulo, ícones SVG e QSS/paleta (destaque âmbar; vermelho apenas para erro/perigo). |
 | `ui/highlights_mixin.py` | Grifos manuais, destaque da leitura, notas, busca e exportação. |
 | `ui/sync_mixin.py` | Login (`Ctrl+L`), consulta remota, envio e aplicação do progresso. |
 | `core/pdf_renderer.py` | Abstrai PyMuPDF (renderização, extração, busca, sumário e seleção de palavras). |
@@ -49,8 +51,10 @@ Estrutura principal:
 
 `ui/app.py` usa uma composição de mixins (`ReadingMixin`, `HighlightsMixin`,
 `SearchMixin`, `DictPopupMixin`, `TocMixin`, `FocusMixin`, `SyncMixin`). Arquivos
-em `core/` e `data/` contêm regras independentes da interface. `ui/viewer.py` é
-código Tkinter legado não importado pela aplicação atual.
+em `core/` e `data/` contêm regras independentes da interface. Os antigos
+`ui/sidebar.py`, `ui/right_panel.py`, `ui/statusbar.py` e `ui/viewer.py`
+permanecem no repositório apenas como código legado não importado pela aplicação
+atual (a biblioteca e o leitor não usam mais painéis laterais).
 
 ## 3. Importacao e identificacao dos PDFs
 
@@ -94,7 +98,7 @@ Outros arquivos locais:
 
 - `highlights.json`: grifos por caminho e pagina.
 - `history.json`: sessoes com inicio, duracao e nome do livro.
-- `prefs.json`: voz, velocidade, volume, zoom, auto-scroll e preferencias da UI.
+- `prefs.json`: voz, velocidade, volume, zoom, modo de ajuste (`fit_mode`: `coluna` | `largura` | `pagina`), tema da página (`page_theme`: `original` | `sepia` | `escuro`), auto-scroll, cor do grifo manual (`highlight_color_label`), cor do grifo de leitura TTS (`reading_highlight_color_label`) e preferências da UI.
 - `.window_geometry`: geometria da janela Qt.
 - `sync_session.json`: ID do dispositivo e refresh token da conta sincronizada.
 - `book_keys.json`: cache caminho/tamanho/modificacao/hash SHA-256.
@@ -264,4 +268,4 @@ do encerramento da janela.
 `data/_jsonio.py`, `data/highlights.py`, `data/prefs.py`,
 `library.json`, `sync_session.json`, `book_keys.json` e `tests/`.
 
-Documento atualizado em 18/12/2026.
+Documento atualizado em 21/12/2026.
