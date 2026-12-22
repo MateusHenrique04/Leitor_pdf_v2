@@ -67,11 +67,22 @@ C = {
     "border":      "#242424",
     "border_soft": "#333333",
     "hover":       "#2E2E2E",
-    "red":         "#CC0000",   # preenchimentos e acentos — NÃO para texto pequeno
+    # ── Cor de destaque (âmbar "luz de leitura") ─────────────────
+    # Play, progresso, sliders, estados ativos, foco e seleção. Calma o
+    # bastante para ficar na tela horas a fio e casa com páginas sépia.
+    # Contraste sobre o painel: accent 8,1:1 · accent_text 11:1.
+    "accent":      "#E0A030",   # preenchimentos e acentos
+    "accent_hot":  "#F2B648",   # hover
+    "accent_deep": "#3A2A0A",   # fundo de estado "ativo" discreto
+    "accent_text": "#F2C46B",   # texto/ícones pequenos no estado ativo
+    "on_accent":   "#1A1A1A",   # texto sobre preenchimento âmbar (7,7:1)
+
+    # ── Vermelho: só erro e ações destrutivas ────────────────────
+    "red":         "#CC0000",   # preenchimentos — NÃO para texto pequeno
     "red_hot":     "#FF1A1A",
-    "red_deep":    "#3A0000",   # fundo de estado "ativo/perigo" discreto
+    "red_deep":    "#3A0000",   # fundo de estado "perigo" discreto
     "red_text":    "#FF4D4D",   # ver nota de legibilidade abaixo
-    "on_accent":   "#FFFFFF",   # texto sobre preenchimento vermelho (5,9:1)
+    "on_red":      "#FFFFFF",   # texto sobre preenchimento vermelho (5,9:1)
 
     # ── Rampa de texto ───────────────────────────────────────────
     # Três níveis, todos legíveis. Antes eram seis (#505050, #606060,
@@ -91,8 +102,13 @@ C = {
     "info":        "#00E5FF",   # grifo de leitura (TTS) e destaques de foco
     "warn":        "#FF6D00",   # resultado de busca atual
     "search":      "#FFD600",   # demais resultados de busca
+
+    # ── Temas da página do PDF ───────────────────────────────────
+    "page_sepia_bg": "#F4ECD8",
+    "page_dark_bg":  "#1E1E1E",
+    "page_dark_fg":  "#DCDCDC",
 }
-# Nota de legibilidade: o vermelho da marca (#CC0000) rende só 3,1:1 sobre
+# Nota de legibilidade: o vermelho (#CC0000) rende só 3,1:1 sobre
 # o fundo escuro. Serve para preenchimento (com texto branco por cima,
 # 5,9:1) e para texto grande e em negrito, como o cronômetro — mas não
 # para rótulos pequenos. Para esses existe `red_text`, que mantém a
@@ -181,8 +197,8 @@ HIGHLIGHT_COLORS = {
 CHUNK_HIGHLIGHT_OPACITY = 0.18
 WORD_HIGHLIGHT_OPACITY  = 0.45
 
-DEFAULT_HIGHLIGHT_COLOR = "#FFDD00"
-DEFAULT_HIGHLIGHT_LABEL = "🟡 Amarelo"
+DEFAULT_HIGHLIGHT_COLOR = "#00E676"
+DEFAULT_HIGHLIGHT_LABEL = "🟢 Verde"
 assert DEFAULT_HIGHLIGHT_LABEL in HIGHLIGHT_COLORS
 
 # ──────────────────────────────────────────────────────────────────
@@ -195,6 +211,17 @@ MONO_FONT_FAMILIES = ["Cascadia Mono", "Consolas", "Menlo", "Courier New"]
 
 # Margem (em pontos PDF) ao redor da página na área de leitura.
 PAGE_MARGIN_PT = 14
+# Modo "coluna": largura máxima (px lógicos) da página na tela. Mantém as
+# linhas num comprimento confortável (~60–75 caracteres) em janelas largas,
+# como Readwise Reader e Apple Books fazem.
+COLUMN_MAX_WIDTH_PX = 860
+# Modos de ajuste da página, na ordem em que o botão da barra alterna.
+FIT_MODES = ("coluna", "largura", "pagina")
+DEFAULT_FIT_MODE = "coluna"
+
+# Temas visuais da folha do PDF (independentes do tema escuro da UI).
+PAGE_THEMES = ("original", "sepia", "escuro")
+DEFAULT_PAGE_THEME = "original"
 # Teto de pixels de uma página renderizada (zoom máximo): acima disso o
 # texto fica levemente suave em vez de gastar centenas de MB de RAM.
 MAX_RENDER_PIXELS = 24_000_000

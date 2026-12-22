@@ -192,7 +192,7 @@ class EdgeHandle(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(C["red"] if self._hover else C["border_soft"]))
+        p.setBrush(QColor(C["accent"] if self._hover else C["border_soft"]))
         cx, cy = self.width() / 2, self.height() / 2
         if self._horizontal:
             w = max(0, min(64, self.width() - 24))

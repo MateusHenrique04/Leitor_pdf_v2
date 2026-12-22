@@ -100,10 +100,6 @@ class DictPopup(QFrame):
         path = QPainterPath()
         path.addRoundedRect(rect, 10, 10)
         p.fillPath(path, QColor(C["panel_alt2"]))
-        p.save()
-        p.setClipPath(path)
-        p.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 3), QColor(C["red"]))
-        p.restore()
         p.setPen(QPen(QColor(C["border_soft"]), 1))
         p.drawPath(path)
 

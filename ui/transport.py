@@ -66,25 +66,39 @@ class TransportBar(QFrame):
                  parent=None):
         super().__init__(parent)
         self.setObjectName("transport")
+        self.setStyleSheet(
+            f"QFrame#transport {{ background: {C['canvas_bg']}; border-top: none; }}"
+            f"QFrame#transportPill {{ background: {C['panel_alt2']};"
+            f" border: 1px solid {C['border_soft']}; border-radius: 14px; }}"
+        )
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        outer.setContentsMargins(16, 4, 16, 10)
+        outer.setSpacing(4)
 
         # Aviso transitório (falha de TTS/rede, bloqueio do foco) — some sozinho.
         self._status = QLabel("")
         self._status.setObjectName("status")
         self._status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._status.setContentsMargins(0, 5, 0, 0)
         self._status.setVisible(False)
         outer.addWidget(self._status)
         self._status_timer = QTimer(self)
         self._status_timer.setSingleShot(True)
         self._status_timer.timeout.connect(lambda: self._status.setVisible(False))
 
-        row = QHBoxLayout()
+        # Pílula centralizada (estilo Spotify/Speechify/Edge)
+        pill_wrap = QHBoxLayout()
+        pill_wrap.setContentsMargins(0, 0, 0, 0)
+        pill_wrap.addStretch(1)
+        pill = QFrame()
+        pill.setObjectName("transportPill")
+        pill.setMaximumWidth(960)
+        pill.setMinimumWidth(520)
+        row = QHBoxLayout(pill)
         row.setContentsMargins(14, _MARGIN_V[0], 14, _MARGIN_V[0])
         row.setSpacing(_SPACING[0])
-        outer.addLayout(row)
+        pill_wrap.addWidget(pill, 10)
+        pill_wrap.addStretch(1)
+        outer.addLayout(pill_wrap)
         self._row = row
 
         # ── Transporte ───────────────────────────────────
@@ -92,8 +106,9 @@ class TransportBar(QFrame):
         btns.setSpacing(4)
         b_prev_page = _icon_button("skip_back", 28, "Página anterior  (Ctrl+←)")
         b_prev_chunk = _icon_button("chev_left", 26, "Frase anterior  (←)", icon_px=14)
-        self._play = _icon_button("play", 36, "Reproduzir / pausar  (Espaço)",
+        self._play = _icon_button("play", 38, "Reproduzir / pausar  (Espaço)",
                                   name="play", color=C["on_accent"], icon_px=18)
+        self._play.setStyleSheet("border-radius: 19px;")
         b_next_chunk = _icon_button("chev_right", 26, "Próxima frase  (→)", icon_px=14)
         b_next_page = _icon_button("skip_fwd", 28, "Próxima página  (Ctrl+→)")
         b_prev_page.clicked.connect(self.prev_page)
@@ -107,7 +122,7 @@ class TransportBar(QFrame):
         self._sized_btns = [
             (b_prev_page, 28, 24, 16, 14),
             (b_prev_chunk, 26, 22, 14, 12),
-            (self._play, 36, 30, 18, 15),
+            (self._play, 38, 30, 18, 15),
             (b_next_chunk, 26, 22, 14, 12),
             (b_next_page, 28, 24, 16, 14),
         ]
@@ -177,15 +192,8 @@ class TransportBar(QFrame):
         self._sync_autoscroll_icon(autoscroll)
         opts.addWidget(self._autoscroll)
         row.addWidget(self._opts)
-
-        session_row = QHBoxLayout()
-        session_row.setContentsMargins(14, 0, 14, 4)
-        session_row.addStretch(1)
-        self._session = QLabel("sessão  00:00:00")
-        self._session.setObjectName("statusText")
-        self._session.setFont(mono_font(9))
-        session_row.addWidget(self._session)
-        outer.addLayout(session_row)
+        self._session_text = "sessão  00:00:00"
+        self._pos.setToolTip(self._session_text)
 
         # Compacto: t = 0 (cheio) … 1 (compacto), animado.
         self._compact = False
@@ -210,7 +218,7 @@ class TransportBar(QFrame):
         self.autoscroll_toggled.emit(on)
 
     def _sync_autoscroll_icon(self, on: bool):
-        self._autoscroll.setIcon(icon("chevs_down", C["red_text"] if on else C["text_soft"]))
+        self._autoscroll.setIcon(icon("chevs_down", C["accent_text"] if on else C["text_soft"]))
 
     # — modo compacto ————————————————————————————————————
     def is_compact(self) -> bool:
@@ -246,6 +254,8 @@ class TransportBar(QFrame):
         for btn, full, small, ic_full, ic_small in self._sized_btns:
             side = lerp((full, small))
             btn.setFixedSize(side, side)
+            if btn is self._play:
+                btn.setStyleSheet(f"border-radius: {side / 2:.1f}px;")
             ic = lerp((ic_full, ic_small))
             btn.setIconSize(QSize(ic, ic))
         if t <= 0.0:
@@ -313,8 +323,13 @@ class TransportBar(QFrame):
         self._vol.blockSignals(False)
         self._vol.setToolTip(f"Volume  {value}%")
 
+    def set_chapters(self, markers: list[tuple[float, str]]):
+        """Define marcadores de capítulo (fração 0..1, título) na timeline."""
+        self._seek.set_markers(markers)
+
     def set_session_text(self, text: str):
-        self._session.setText(text)
+        self._session_text = text
+        self._pos.setToolTip(text)
 
     def show_status(self, text: str, error: bool = False, ms: int = 4000):
         color = C["red_hot"] if error else C["text_dim"]

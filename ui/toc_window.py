@@ -127,7 +127,40 @@ class TocMixin:
                 toc = self.renderer.get_toc() or []
             except Exception:
                 toc = []
+        self._toc_entries = toc
         self.toc_popup.set_toc(toc, has_book=self.renderer is not None)
+        self._update_chapter_label()
+        self._update_chapter_markers()
+
+    def _update_chapter_markers(self):
+        tl = getattr(self, "_timeline", None)
+        toc = getattr(self, "_toc_entries", None) or []
+        if tl is None or not tl.total_seconds or not toc:
+            self.transport.set_chapters([])
+            return
+        markers = []
+        for lvl, title, page in toc:
+            if lvl <= 2 and page >= 1:
+                sec = tl.seconds_at(max(0, page - 1), 0.0)
+                markers.append((sec / tl.total_seconds, title.strip()))
+        self.transport.set_chapters(markers)
+
+    def _chapter_for_page(self, page_1based: int) -> str:
+        """Retorna o título do capítulo mais próximo anterior/igual à página."""
+        toc = getattr(self, "_toc_entries", None) or []
+        best = ""
+        for _lvl, title, p in toc:
+            if p <= page_1based:
+                best = title.strip()
+            else:
+                break
+        return best
+
+    def _update_chapter_label(self):
+        if not getattr(self, "renderer", None):
+            self.topbar.set_chapter("")
+            return
+        self.topbar.set_chapter(self._chapter_for_page(self.current_page + 1))
 
     def _goto_page_from_toc(self, page_1based: int):
         self.current_page = max(0, min(page_1based - 1, self.total_pages - 1))

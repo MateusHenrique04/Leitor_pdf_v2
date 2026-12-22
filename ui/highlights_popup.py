@@ -2,8 +2,9 @@
 da barra superior (antes era a seção "Grifos" do painel direito)."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from config import HIGHLIGHT_COLORS, C
 from ui.icons import icon
-from ui.widgets import MenuButton, show_popup_below
+from ui.widgets import show_popup_below
 
 
 def _action_button(text: str, ic: str | None = None, checkable: bool = False) -> QPushButton:
@@ -51,16 +52,33 @@ class HighlightsPopup(QFrame):
         head.setObjectName("sectionLabel")
         lay.addWidget(head)
 
-        self._color_labels = list(HIGHLIGHT_COLORS.keys())
-        names = [lb.split(" ", 1)[-1] for lb in self._color_labels]   # sem o emoji
-        self._color_btn = MenuButton(names)
-        for i, lb in enumerate(self._color_labels):
-            self._color_btn.set_item_icon(i, icon("dot", HIGHLIGHT_COLORS[lb]))
-        self._color_btn.set_index(self._color_labels.index(color_label))
-        self._color_btn.setToolTip("Cor dos novos grifos")
-        self._color_btn.changed.connect(
-            lambda i: self.color_changed.emit(self._color_labels[i]))
-        lay.addWidget(self._color_btn)
+        crow = QHBoxLayout()
+        crow.setSpacing(6)
+        self._color_group = QButtonGroup(self)
+        self._color_group.setExclusive(True)
+        self._color_btns: dict[str, QPushButton] = {}
+        color_qss = (
+            f"QPushButton {{ background: transparent; border: 1px solid {C['border_soft']}; border-radius: 6px; }}"
+            f"QPushButton:hover {{ background: {C['panel_alt3']}; }}"
+            f"QPushButton:checked {{ background: {C['panel_alt3']}; border: 2px solid {C['accent']}; }}"
+        )
+        for lb, hx in HIGHLIGHT_COLORS.items():
+            name = lb.split(" ", 1)[-1]
+            b = QPushButton()
+            b.setStyleSheet(color_qss)
+            b.setCheckable(True)
+            b.setFixedHeight(30)
+            b.setIcon(icon("dot", hx))
+            b.setIconSize(QSize(16, 16))
+            b.setToolTip(f"Cor dos novos grifos: {name}")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda _=False, lbl=lb: self.color_changed.emit(lbl))
+            self._color_group.addButton(b)
+            crow.addWidget(b, 1)
+            self._color_btns[lb] = b
+        lay.addLayout(crow)
+        self.set_color_label(color_label)
 
         self._btn_book = _action_button("Livro inteiro", checkable=True)
         self._btn_book.setToolTip("Mostrar os grifos do livro todo, não só da página atual")
@@ -113,6 +131,11 @@ class HighlightsPopup(QFrame):
         self.clear_clicked.emit()
 
     # — API ——————————————————————————————————————————————
+    def set_color_label(self, label: str):
+        btn = self._color_btns.get(label)
+        if btn is not None:
+            btn.setChecked(True)
+
     def popup_below(self, anchor):
         show_popup_below(self, anchor)
 

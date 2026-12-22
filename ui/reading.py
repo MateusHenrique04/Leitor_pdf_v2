@@ -249,8 +249,9 @@ class ReadingMixin:
                         rects = word_bboxes[word_idx][2]
                         if rects:
                             # O fundo do trecho continua; só a palavra muda.
+                            read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
                             self._word_highlights = [
-                                {**r, "color": C["info"], "opacity": WORD_HIGHLIGHT_OPACITY}
+                                {**r, "color": read_color, "opacity": WORD_HIGHLIGHT_OPACITY}
                                 for r in rects
                             ]
                             if self._alive:

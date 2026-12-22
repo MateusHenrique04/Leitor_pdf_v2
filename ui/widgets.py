@@ -4,7 +4,7 @@ ui/widgets.py — componentes reutilizáveis da interface Qt.
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QStyle,
     QStyleOptionSlider,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -35,6 +36,44 @@ class ClickSlider(QSlider):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self._markers: list[tuple[float, str]] = []
+
+    def set_markers(self, markers: list[tuple[float, str]]) -> None:
+        """Define marcadores verticais (fração 0..1, título do capítulo)."""
+        self._markers = [(max(0.0, min(1.0, f)), t) for f, t in markers]
+        self.update()
+
+    def _chapter_at(self, frac: float) -> str:
+        best = ""
+        for f, title in self._markers:
+            if f <= frac + 0.002:
+                best = title
+            else:
+                break
+        return best
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._markers:
+            return
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        style = self.style()
+        groove = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self)
+        handle = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
+        span = max(1, groove.width() - handle.width())
+        cy = groove.center().y()
+        p = QPainter(self)
+        p.setPen(QColor(C["canvas_bg"]))
+        for frac, _title in self._markers:
+            if frac <= 0.005 or frac >= 0.995:
+                continue
+            x = int(groove.x() + handle.width() / 2 + frac * span)
+            p.drawLine(x, cy - 3, x, cy + 3)
+        p.end()
 
     def _value_at(self, x: float) -> int:
         opt = QStyleOptionSlider()
@@ -61,8 +100,14 @@ class ClickSlider(QSlider):
         if self.isSliderDown():
             self.setValue(self._value_at(event.position().x()))
             event.accept()
-        else:
-            super().mouseMoveEvent(event)
+            return
+        if self._markers and self.isEnabled():
+            val = self._value_at(event.position().x())
+            frac = val / max(1, self.maximum() - self.minimum())
+            chapter = self._chapter_at(frac)
+            if chapter:
+                QToolTip.showText(event.globalPosition().toPoint(), chapter, self)
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.isSliderDown():

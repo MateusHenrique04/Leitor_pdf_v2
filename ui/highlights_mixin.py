@@ -244,8 +244,9 @@ class HighlightsMixin:
         rects = [r for _, _, rs in word_bboxes for r in rs]
         if not rects:
             return False
+        read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
         self._ephemeral_highlights = [
-            {**r, "color": C["info"], "opacity": CHUNK_HIGHLIGHT_OPACITY}
+            {**r, "color": read_color, "opacity": CHUNK_HIGHLIGHT_OPACITY}
             for r in merge_rects_by_line(rects)
         ]
         self._word_highlights = []
@@ -303,8 +304,9 @@ class HighlightsMixin:
             best_group = max(sub_groups, key=lambda sg: min(r["y0"] for r in sg))
 
         self._eph_y_cursor = max(r["y1"] for r in best_group)
+        read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
         self._ephemeral_highlights = [
-            {**m, "color": C["info"], "opacity": 0.35} for m in best_group
+            {**m, "color": read_color, "opacity": 0.35} for m in best_group
         ]
         if self._alive:
             self.sig_follow.emit()

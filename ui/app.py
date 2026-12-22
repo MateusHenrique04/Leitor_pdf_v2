@@ -48,12 +48,16 @@ import data.history as hist
 import data.library as lib
 import data.prefs as prefs
 from config import (
+    DEFAULT_FIT_MODE,
     DEFAULT_HIGHLIGHT_LABEL,
+    DEFAULT_PAGE_THEME,
     DEFAULT_SPEED,
     DEFAULT_VOICE,
     DEFAULT_VOLUME,
+    FIT_MODES,
     GEOMETRY_FILE,
     HIGHLIGHT_COLORS,
+    PAGE_THEMES,
     SPEEDS,
     VOICES,
 )
@@ -61,6 +65,7 @@ from core.duration import BookTimeline
 from core.generation import GenerationGuard
 from core.pdf_renderer import PDFOpenError, PDFRenderer
 from core.player import Player
+from ui.appearance_popup import AppearancePopup
 from ui.collapsible import EdgeHandle, SideDock
 from ui.dict_popup import DictPopupMixin
 from ui.focus_dialog import FocusMixin
@@ -125,12 +130,17 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_highlight_label = p.get("highlight_color_label") or DEFAULT_HIGHLIGHT_LABEL
         if self._pref_highlight_label not in HIGHLIGHT_COLORS:
             self._pref_highlight_label = DEFAULT_HIGHLIGHT_LABEL
+        self._pref_reading_hl_label = p.get("reading_highlight_color_label") or "🔵 Ciano"
+        if self._pref_reading_hl_label not in HIGHLIGHT_COLORS:
+            self._pref_reading_hl_label = "🔵 Ciano"
         zoom = p.get(_ZOOM_PREF)
         self._pref_zoom = 1.0 if zoom is None else max(1.0, min(5.0, float(zoom)))
         autoscroll = p.get("autoscroll")
         self._pref_autoscroll = True if autoscroll is None else bool(autoscroll)
         fit = p.get("fit_mode")
-        self._pref_fit_mode = fit if fit in ("largura", "pagina") else "largura"
+        self._pref_fit_mode = fit if fit in FIT_MODES else DEFAULT_FIT_MODE
+        theme = p.get("page_theme")
+        self._pref_page_theme = theme if theme in PAGE_THEMES else DEFAULT_PAGE_THEME
         self._reading_mode = bool(p.get("reading_mode"))
         auto_collapse = p.get("auto_collapse")
         self._pref_auto_collapse = True if auto_collapse is None else bool(auto_collapse)
@@ -166,6 +176,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._open_token = 0
         self._alive = True                  # False após o fechamento — impede callbacks órfãos
         self._highlight_color_hex = HIGHLIGHT_COLORS[self._pref_highlight_label]
+        self._reading_highlight_color_hex = HIGHLIGHT_COLORS[self._pref_reading_hl_label]
         self._dict_popup = None
 
         self.player.volume = self._pref_volume
@@ -222,7 +233,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_highlight_color(self._highlight_color_hex)
         self.search_bar = SearchBar()
         self.view = PageView()
-        self.view.restore(self._pref_zoom, self._pref_fit_mode)
+        self.view.restore(self._pref_zoom, self._pref_fit_mode, self._pref_page_theme)
         self.transport = TransportBar(
             self._autoscroll_enabled,
             self._pref_voice_name,
@@ -243,9 +254,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         # Popups ancorados aos botões da barra superior.
         self.toc_popup = TocPopup(self)
         self.hl_panel = HighlightsPopup(self._pref_highlight_label, self)
-
-        self.topbar.set_zoom_text(self.view.zoom)
-        self.topbar.set_fit_text(self.view.fit_mode)
+        self.appearance_popup = AppearancePopup(
+            self.view.page_theme,
+            self.view.fit_mode,
+            self.view.zoom,
+            self._pref_reading_hl_label,
+            self,
+        )
 
     def _connect(self):
         # Threads de fundo → UI
@@ -268,13 +283,20 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.library_clicked.connect(self._show_library)
 
         # Topo
-        self.topbar.zoom_in.connect(self.view.zoom_in)
-        self.topbar.zoom_out.connect(self.view.zoom_out)
-        self.topbar.toggle_fit.connect(self._toggle_fit)
+        self.topbar.appearance_clicked.connect(self._show_appearance_popup)
         self.topbar.toggle_reading.connect(self._toggle_reading_mode)
         self.topbar.page_committed.connect(self._on_page_seek)
         self.topbar.search_clicked.connect(self._open_search)
         self.topbar.mark_toggled.connect(self.view.set_mark_mode)
+
+        # Popover Aa (aparência)
+        ap = self.appearance_popup
+        ap.page_theme_selected.connect(self._set_page_theme)
+        ap.fit_mode_selected.connect(self._set_fit_mode)
+        ap.zoom_in.connect(self.view.zoom_in)
+        ap.zoom_out.connect(self.view.zoom_out)
+        ap.zoom_reset.connect(self._zoom_reset)
+        ap.color_changed.connect(self._on_reading_color_changed)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
@@ -445,8 +467,36 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._highlight_color_hex = HIGHLIGHT_COLORS[label]
         prefs.set_value("highlight_color_label", label)
         self.topbar.set_highlight_color(self._highlight_color_hex)
+        self.hl_panel.set_color_label(label)
+
+    def _on_reading_color_changed(self, label: str):
+        self._pref_reading_hl_label = label
+        self._reading_highlight_color_hex = HIGHLIGHT_COLORS[label]
+        prefs.set_value("reading_highlight_color_label", label)
+        self.appearance_popup.set_color_label(label)
+        # Atualiza imediatamente o trecho/palavra já pintados na tela.
+        if self._ephemeral_highlights:
+            self._ephemeral_highlights = [
+                {**r, "color": self._reading_highlight_color_hex}
+                for r in self._ephemeral_highlights
+            ]
+            self.view.set_chunk_highlights(self._ephemeral_highlights)
+        if self._word_highlights:
+            self._word_highlights = [
+                {**r, "color": self._reading_highlight_color_hex}
+                for r in self._word_highlights
+            ]
+            self.view.set_word_highlights(self._word_highlights)
+
+    def _show_appearance_popup(self):
+        self.appearance_popup.set_page_theme(self.view.page_theme)
+        self.appearance_popup.set_fit_mode(self.view.fit_mode)
+        self.appearance_popup.set_zoom_text(self.view.zoom)
+        self.appearance_popup.set_color_label(self._pref_reading_hl_label)
+        self.appearance_popup.popup_below(self.topbar.appearance_button)
 
     def _show_highlights_panel(self):
+        self.hl_panel.set_color_label(self._pref_highlight_label)
         self._refresh_highlight_list()
         self.hl_panel.popup_below(self.topbar.highlights_button)
 
@@ -462,20 +512,36 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     # ──────────────────────────────────────────────────────────────
 
     def _on_zoom_changed(self, zoom: float):
-        self.topbar.set_zoom_text(zoom)
+        self.appearance_popup.set_zoom_text(zoom)
         prefs.set_value(_ZOOM_PREF, zoom)
 
     def _zoom_reset(self):
         self.view.reset_view()
-        self.topbar.set_zoom_text(self.view.zoom)
+        self.appearance_popup.set_zoom_text(self.view.zoom)
         prefs.set_value(_ZOOM_PREF, self.view.zoom)
 
-    def _toggle_fit(self):
-        mode = "pagina" if self.view.fit_mode == "largura" else "largura"
+    def _set_fit_mode(self, mode: str):
+        if mode not in FIT_MODES:
+            mode = DEFAULT_FIT_MODE
         self.view.set_fit_mode(mode)
         prefs.set_value("fit_mode", mode)
-        self.topbar.set_fit_text(mode)
+        self.appearance_popup.set_fit_mode(mode)
         self._on_zoom_changed(self.view.zoom)
+
+    def _set_page_theme(self, theme: str):
+        if theme not in PAGE_THEMES:
+            theme = DEFAULT_PAGE_THEME
+        self.view.set_page_theme(theme)
+        prefs.set_value("page_theme", theme)
+        self.appearance_popup.set_page_theme(theme)
+
+    def _toggle_fit(self):
+        cur = self.view.fit_mode if self.view.fit_mode in FIT_MODES else DEFAULT_FIT_MODE
+        self._set_fit_mode(FIT_MODES[(FIT_MODES.index(cur) + 1) % len(FIT_MODES)])
+
+    def _toggle_page_theme(self):
+        cur = self.view.page_theme if self.view.page_theme in PAGE_THEMES else DEFAULT_PAGE_THEME
+        self._set_page_theme(PAGE_THEMES[(PAGE_THEMES.index(cur) + 1) % len(PAGE_THEMES)])
 
     def _toggle_reading_mode(self):
         """Esconde/mostra os painéis laterais — a página ganha toda a largura."""
@@ -576,6 +642,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             lib.save_position(self.current_path, n, self.current_chunk_idx)
             self._sync_push_soon()
         self.topbar.set_page(n + 1, self.total_pages)
+        self._update_chapter_label()
         focus_y, self._pending_focus_y = self._pending_focus_y, None
         self.view.show_page(self.renderer, n, focus_y)
         self.view.set_chunk_highlights([])

@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
+    QProgressBar,
     QPushButton,
     QStyle,
     QStyledItemDelegate,
@@ -58,6 +59,7 @@ from PySide6.QtWidgets import (
 
 from config import COVERS_DIR, C
 from ui.icons import icon
+from ui.topbar import clean_book_title
 
 COVER_W, COVER_H = 150, 200
 CELL_W, CELL_H = 178, 300
@@ -85,7 +87,7 @@ def entries_from_library(books: dict) -> list[dict]:
             continue
         out.append({
             "path": path,
-            "title": Path(path).stem,
+            "title": clean_book_title(Path(path).stem),
             "last_page": int(meta.get("last_page", 0) or 0),
             "total_pages": int(meta.get("total_pages", 0) or 0),
             "finished": bool(meta.get("finished", False)),
@@ -170,7 +172,7 @@ class _BookDelegate(QStyledItemDelegate):
             p.setBrush(QColor(C["select_bg"] if selected else C["panel_alt"]))
             p.drawRoundedRect(cell, 8, 8)
         if option.state & QStyle.StateFlag.State_HasFocus:
-            p.setPen(QPen(QColor(C["red"]), 1.5))
+            p.setPen(QPen(QColor(C["accent"]), 1.5))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(cell.adjusted(0.75, 0.75, -0.75, -0.75), 8, 8)
 
@@ -196,14 +198,27 @@ class _BookDelegate(QStyledItemDelegate):
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(cover.adjusted(0, 0, -1, -1))
 
+        prog = float(index.data(ProgressRole) or 0.0)
+        if prog >= 0.999 and (index.data(SubRole) or "") == "Lido":
+            badge = QRectF(cover.right() - 50, cover.top() + 6, 44, 18)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 185))
+            p.drawRoundedRect(badge, 9, 9)
+            bf = option.font
+            bf.setPointSizeF(max(bf.pointSizeF() - 1.5, 7.0))
+            bf.setBold(True)
+            p.setFont(bf)
+            p.setPen(QColor(C["accent_text"]))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "✓ Lido")
+            p.setFont(option.font)
+
         # progresso
         bar = QRectF(x, top + COVER_H + 8, COVER_W, 3)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(C["border_soft"]))
         p.drawRoundedRect(bar, 1.5, 1.5)
-        prog = float(index.data(ProgressRole) or 0.0)
         if prog > 0:
-            p.setBrush(QColor(C["red"]))
+            p.setBrush(QColor(C["accent"]))
             p.drawRoundedRect(QRectF(bar.x(), bar.y(), bar.width() * prog, bar.height()), 1.5, 1.5)
 
         # título (até 2 linhas, o excedente é cortado)
@@ -380,10 +395,63 @@ class LibraryView(QWidget):
         self._empty.setObjectName("muted")
         self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        # ── card "Continuar lendo" ──────────────────────
+        self._hero_path: str | None = None
+        self._hero = QFrame()
+        self._hero.setObjectName("heroCard")
+        self._hero.setStyleSheet(
+            f"QFrame#heroCard {{ background: {C['panel_alt']};"
+            f" border: 1px solid {C['border_soft']}; border-radius: 12px; }}"
+        )
+        hl = QHBoxLayout(self._hero)
+        hl.setContentsMargins(16, 14, 20, 14)
+        hl.setSpacing(16)
+        self._hero_cover = QLabel()
+        self._hero_cover.setFixedSize(58, 78)
+        self._hero_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hero_cover.setStyleSheet(
+            f"background: {C['panel_alt3']}; border-radius: 4px; color: {C['text_dim']};")
+        self._hero_cover.setText("PDF")
+        hl.addWidget(self._hero_cover)
+
+        hinfo = QVBoxLayout()
+        hinfo.setSpacing(4)
+        eyebrow = QLabel("CONTINUAR LENDO")
+        eyebrow.setStyleSheet(
+            f"color: {C['accent_text']}; font-size: 10px; font-weight: 700; letter-spacing: 0.6px;")
+        self._hero_title = QLabel("")
+        self._hero_title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        self._hero_sub = QLabel("")
+        self._hero_sub.setObjectName("muted")
+        self._hero_bar = QProgressBar()
+        self._hero_bar.setObjectName("bookProgress")
+        self._hero_bar.setTextVisible(False)
+        self._hero_bar.setRange(0, 1000)
+        self._hero_bar.setMaximumWidth(420)
+        self._hero_bar.setFixedHeight(4)
+        hinfo.addWidget(eyebrow)
+        hinfo.addWidget(self._hero_title)
+        hinfo.addWidget(self._hero_sub)
+        hinfo.addWidget(self._hero_bar)
+        hl.addLayout(hinfo, 1)
+
+        hero_btn = QPushButton("  Continuar")
+        hero_btn.setObjectName("primary")
+        hero_btn.setIcon(icon("play", C["on_accent"]))
+        hero_btn.setIconSize(QSize(13, 13))
+        hero_btn.setFixedSize(138, 36)
+        hero_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        hero_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        hero_btn.clicked.connect(
+            lambda: self._hero_path and self.book_selected.emit(self._hero_path))
+        hl.addWidget(hero_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._hero.hide()
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 20, 28, 8)
         lay.setSpacing(14)
         lay.addLayout(head)
+        lay.addWidget(self._hero)
         lay.addLayout(tools)
         lay.addWidget(self._list, 1)
         lay.addWidget(self._empty, 1)
@@ -473,7 +541,38 @@ class LibraryView(QWidget):
             self._list.addItem(it)
             self._items[e["path"]] = it
             self._request_cover(e["path"], bool(e["total_pages"]))
+        self._update_hero()
         self._list.verticalScrollBar().setValue(scroll)
+
+    def _update_hero(self):
+        q = self._search.text().strip()
+        unfinished = [e for e in self._entries if not e["finished"]]
+        if q or not unfinished:
+            self._hero_path = None
+            self._hero.hide()
+            return
+        best = max(unfinished, key=lambda e: e["updated_at"])
+        self._hero_path = best["path"]
+        self._hero_title.setText(best["title"])
+        prog = _progress(best)
+        pct = int(round(prog * 100))
+        sub = self._subtitle(best)
+        self._hero_sub.setText(f"{sub}  ·  {pct}%" if sub else f"{pct}%")
+        self._hero_bar.setValue(int(prog * 1000))
+        self._sync_hero_cover()
+        self._hero.show()
+
+    def _sync_hero_cover(self):
+        pm = self._covers.get(self._hero_path) if self._hero_path else None
+        if pm is not None and not pm.isNull():
+            scaled = pm.scaled(58 * int(_DPR), 78 * int(_DPR),
+                               Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            scaled.setDevicePixelRatio(_DPR)
+            self._hero_cover.setPixmap(scaled)
+        else:
+            self._hero_cover.clear()
+            self._hero_cover.setText("PDF")
 
     # — capas ——————————————————————————————————————————————
     def _request_cover(self, path: str, pages_known: bool):
@@ -492,6 +591,8 @@ class LibraryView(QWidget):
         pm = QPixmap.fromImage(img)
         pm.setDevicePixelRatio(_DPR)
         self._covers[path] = pm
+        if path == self._hero_path:
+            self._sync_hero_cover()
         if pages:
             self._page_hint[path] = pages
         it = self._items.get(path)

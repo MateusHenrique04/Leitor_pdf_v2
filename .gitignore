@@ -43,3 +43,6 @@ htmlcov/
 # Editores
 .vscode/
 .idea/
+
+# Documentação local / propostas
+docs/
