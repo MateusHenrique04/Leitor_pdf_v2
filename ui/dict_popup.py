@@ -1,14 +1,15 @@
-"""ui/dict_popup.py — popup do dicionário (clique numa palavra do PDF)."""
+"""ui/dict_popup.py — popups do dicionário e do tradutor (clique/seleção no PDF)."""
 from __future__ import annotations
 
 import threading
 
-from PySide6.QtCore import QPoint, QRectF, Qt
+from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPushButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -16,82 +17,20 @@ from PySide6.QtWidgets import (
 
 from config import C
 from core import dictionary as dic
+from core import translator as tr
 from ui.theme import mono_font
 
 _LANG_TAG = {"pt-BR": "PT-BR", "en": "EN", "es": "ES"}
 
 
-class DictPopup(QFrame):
-    """Popup sem moldura que fecha sozinho ao clicar fora ou apertar Esc
-    (comportamento nativo de Qt.Popup — não precisa de FocusOut manual).
-    Definições longas rolam dentro de uma altura máxima."""
+class _RoundedPopup(QFrame):
+    """Base para popups sem moldura com cantos arredondados e fechamento
+    automático ao clicar fora ou apertar Esc (Qt.Popup)."""
 
-    def __init__(self, parent, word: str, result: dict | None):
+    def __init__(self, parent):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
-        # Janela transparente (cantos arredondados); o fundo é pintado em
-        # paintEvent, sem depender de QSS (que não pintava o fundo aqui).
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(4, 8, 4, 8)
-        outer.setSpacing(4)
-
-        content = QWidget()
-        lay = QVBoxLayout(content)
-        lay.setContentsMargins(10, 8, 10, 4)
-        lay.setSpacing(4)
-
-        network_error = bool(result and result.get("_network_error"))
-        if network_error:
-            lay.addWidget(self._title(f'"{word}"'))
-            lay.addWidget(self._muted("Sem conexão com a internet.\n"
-                                      "Verifique sua rede e tente novamente."))
-        elif result:
-            hdr = QFrame()
-            hdr.setObjectName("dictHeader")
-            hrow = QHBoxLayout(hdr)
-            hrow.setContentsMargins(12, 8, 10, 8)
-            hrow.addWidget(self._title(result["word"].lower()), 1)
-            tag = QLabel(_LANG_TAG.get(result["lang"], result["lang"]))
-            tag.setObjectName("langTag")
-            hrow.addWidget(tag, 0, Qt.AlignmentFlag.AlignVCenter)
-            lay.addWidget(hdr)
-            if result.get("phonetic"):
-                ph = self._muted(result["phonetic"])
-                ph.setFont(mono_font(10))
-                lay.addWidget(ph)
-            for meaning in result["meanings"]:
-                pos = QLabel(meaning["part_of_speech"])
-                pos.setObjectName("dictPos")
-                pos.setContentsMargins(2, 8, 0, 0)
-                lay.addWidget(pos)
-                for i, d in enumerate(meaning["definitions"], 1):
-                    lb = QLabel(f"{i}.  {d}")
-                    lb.setObjectName("dictDef")
-                    lb.setWordWrap(True)
-                    lb.setContentsMargins(6, 0, 0, 0)
-                    lay.addWidget(lb)
-        else:
-            lay.addWidget(self._title(f'"{word}"'))
-            lay.addWidget(self._muted("Definição não encontrada."))
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setWidget(content)
-        outer.addWidget(scroll)
-        hint = self._muted("Esc para fechar")
-        hint.setAlignment(Qt.AlignmentFlag.AlignRight)
-        hint.setContentsMargins(0, 0, 10, 0)
-        outer.addWidget(hint)
-
-        self.setFixedWidth(360)
-        screen = QGuiApplication.primaryScreen().availableGeometry()
-        content.setFixedWidth(340)
-        content.adjustSize()
-        height = min(content.sizeHint().height() + 46, int(screen.height() * 0.7))
-        self.setFixedHeight(max(120, height))
 
     def paintEvent(self, event):
         p = QPainter(self)
@@ -128,6 +67,252 @@ class DictPopup(QFrame):
         self.show()
 
 
+class DictPopup(_RoundedPopup):
+    """Popup de definição de palavra com botão para traduzir para PT-BR."""
+
+    _sig_inline_trans = Signal(object)
+
+    def __init__(self, parent, word: str, result: dict | None,
+                 detected_lang: str | None = None):
+        super().__init__(parent)
+        self._word = word
+        self._detected_lang = detected_lang
+        self._alive = True
+        self._sig_inline_trans.connect(self._on_inline_translation)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 8, 4, 8)
+        outer.setSpacing(4)
+
+        self._content = QWidget()
+        self._lay = QVBoxLayout(self._content)
+        self._lay.setContentsMargins(10, 8, 10, 4)
+        self._lay.setSpacing(4)
+
+        network_error = bool(result and result.get("_network_error"))
+        if network_error:
+            self._lay.addWidget(self._title(f'"{word}"'))
+            self._lay.addWidget(self._muted("Sem conexão com a internet.\n"
+                                            "Verifique sua rede e tente novamente."))
+        elif result:
+            hdr = QFrame()
+            hdr.setObjectName("dictHeader")
+            hrow = QHBoxLayout(hdr)
+            hrow.setContentsMargins(12, 8, 10, 8)
+            hrow.addWidget(self._title(result["word"].lower()), 1)
+            tag = QLabel(_LANG_TAG.get(result["lang"], result["lang"]))
+            tag.setObjectName("langTag")
+            hrow.addWidget(tag, 0, Qt.AlignmentFlag.AlignVCenter)
+            self._lay.addWidget(hdr)
+            if result.get("phonetic"):
+                ph = self._muted(result["phonetic"])
+                ph.setFont(mono_font(10))
+                self._lay.addWidget(ph)
+            for meaning in result["meanings"]:
+                pos = QLabel(meaning["part_of_speech"])
+                pos.setObjectName("dictPos")
+                pos.setContentsMargins(2, 8, 0, 0)
+                self._lay.addWidget(pos)
+                for i, d in enumerate(meaning["definitions"], 1):
+                    lb = QLabel(f"{i}.  {d}")
+                    lb.setObjectName("dictDef")
+                    lb.setWordWrap(True)
+                    lb.setContentsMargins(6, 0, 0, 0)
+                    self._lay.addWidget(lb)
+        else:
+            self._lay.addWidget(self._title(f'"{word}"'))
+            self._lay.addWidget(self._muted("Definição não encontrada."))
+
+        # Bloco de tradução inline (exibido ao clicar em "Traduzir").
+        self._trans_box = QFrame()
+        self._trans_box.setObjectName("translateBox")
+        tlay = QVBoxLayout(self._trans_box)
+        tlay.setContentsMargins(10, 6, 10, 6)
+        tlay.setSpacing(2)
+        self._trans_badge = QLabel("")
+        self._trans_badge.setObjectName("dictPos")
+        self._trans_label = QLabel("")
+        self._trans_label.setObjectName("translateText")
+        self._trans_label.setWordWrap(True)
+        tlay.addWidget(self._trans_badge)
+        tlay.addWidget(self._trans_label)
+        self._trans_box.hide()
+        self._lay.addWidget(self._trans_box)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self._content)
+        outer.addWidget(scroll)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(10, 2, 10, 0)
+        self._trans_btn = QPushButton("Traduzir → PT-BR")
+        self._trans_btn.setObjectName("flat")
+        self._trans_btn.clicked.connect(self._request_translation)
+        footer.addWidget(self._trans_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        footer.addStretch(1)
+        hint = self._muted("Esc para fechar")
+        footer.addWidget(hint, 0, Qt.AlignmentFlag.AlignRight)
+        outer.addLayout(footer)
+
+        self.setFixedWidth(360)
+        self._refit()
+
+    def _refit(self):
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self._content.setFixedWidth(340)
+        self._content.adjustSize()
+        height = min(self._content.sizeHint().height() + 62, int(screen.height() * 0.7))
+        self.setFixedHeight(max(130, height))
+
+    def _request_translation(self):
+        self._trans_btn.setEnabled(False)
+        self._trans_badge.setText("TRADUÇÃO")
+        self._trans_label.setText("Traduzindo…")
+        self._trans_box.show()
+        self._refit()
+
+        word = self._word
+        src = None if not self._detected_lang else self._detected_lang
+        threading.Thread(
+            target=self._fetch_translation,
+            args=(word, src),
+            daemon=True,
+        ).start()
+
+    def _fetch_translation(self, word: str, source_lang: str | None):
+        result = tr.translate(word, target_lang="pt-BR", source_lang=source_lang)
+        if self._alive:
+            self._sig_inline_trans.emit(result)
+
+    def _on_inline_translation(self, result):
+        if not self._alive:
+            return
+        self._trans_btn.setEnabled(True)
+        if result and result.get("_network_error"):
+            self._trans_badge.setText("TRADUÇÃO")
+            self._trans_label.setText("Sem conexão com a internet.")
+        elif result and result.get("translation"):
+            sl = tr.lang_label(result.get("source_lang"))
+            tl = tr.lang_label(result.get("target_lang"))
+            self._trans_badge.setText(f"{sl} → {tl}")
+            self._trans_label.setText(result["translation"])
+        else:
+            self._trans_badge.setText("TRADUÇÃO")
+            self._trans_label.setText("Tradução não disponível.")
+        self._trans_box.show()
+        self._refit()
+
+    def closeEvent(self, event):
+        self._alive = False
+        super().closeEvent(event)
+
+
+class TranslatePopup(_RoundedPopup):
+    """Popup de tradução de trechos/frases selecionadas."""
+
+    def __init__(self, parent, text: str, result: dict | None = None, loading: bool = False):
+        super().__init__(parent)
+        self._original = tr.clean_text(text)
+        self._translated = ""
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(4, 8, 4, 8)
+        outer.setSpacing(4)
+
+        self._content = QWidget()
+        lay = QVBoxLayout(self._content)
+        lay.setContentsMargins(10, 8, 10, 4)
+        lay.setSpacing(6)
+
+        hdr = QFrame()
+        hdr.setObjectName("dictHeader")
+        hrow = QHBoxLayout(hdr)
+        hrow.setContentsMargins(12, 7, 10, 7)
+        title = QLabel("Tradução")
+        title.setObjectName("dictPos")
+        hrow.addWidget(title, 1)
+        self._lang_tag = QLabel("AUTO → PT-BR")
+        self._lang_tag.setObjectName("langTag")
+        hrow.addWidget(self._lang_tag, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(hdr)
+
+        self._body = QLabel("")
+        self._body.setObjectName("translateText")
+        self._body.setWordWrap(True)
+        self._body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._body.setContentsMargins(4, 2, 4, 2)
+        lay.addWidget(self._body)
+
+        preview = self._original if len(self._original) <= 220 else self._original[:220] + "…"
+        self._orig_label = QLabel(preview)
+        self._orig_label.setObjectName("translateOriginal")
+        self._orig_label.setWordWrap(True)
+        self._orig_label.setContentsMargins(4, 4, 4, 0)
+        lay.addWidget(self._orig_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self._content)
+        outer.addWidget(scroll)
+
+        footer = QHBoxLayout()
+        footer.setContentsMargins(10, 2, 10, 0)
+        self._copy_btn = QPushButton("Copiar tradução")
+        self._copy_btn.setObjectName("flat")
+        self._copy_btn.clicked.connect(self._copy)
+        self._copy_btn.setEnabled(False)
+        footer.addWidget(self._copy_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        footer.addStretch(1)
+        footer.addWidget(self._muted("Esc para fechar"), 0, Qt.AlignmentFlag.AlignRight)
+        outer.addLayout(footer)
+
+        self.setFixedWidth(380)
+        if loading:
+            self._body.setText("Traduzindo…")
+            self._refit()
+        else:
+            self.set_result(result)
+
+    def _copy(self):
+        if self._translated:
+            QGuiApplication.clipboard().setText(self._translated)
+            self._copy_btn.setText("Copiado!")
+
+    def set_result(self, result: dict | None):
+        if result and result.get("_network_error"):
+            self._lang_tag.setText("OFFLINE")
+            self._body.setText("Sem conexão com a internet.\n"
+                               "Verifique sua rede e tente novamente.")
+            self._translated = ""
+            self._copy_btn.setEnabled(False)
+        elif result and result.get("translation"):
+            sl = tr.lang_label(result.get("source_lang"))
+            tl = tr.lang_label(result.get("target_lang"))
+            self._lang_tag.setText(f"{sl} → {tl}")
+            self._translated = result["translation"]
+            self._body.setText(self._translated)
+            self._copy_btn.setText("Copiar tradução")
+            self._copy_btn.setEnabled(True)
+        else:
+            self._lang_tag.setText("AUTO → PT-BR")
+            self._body.setText("Tradução não disponível para este trecho.")
+            self._translated = ""
+            self._copy_btn.setEnabled(False)
+        self._refit()
+
+    def _refit(self):
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self._content.setFixedWidth(360)
+        self._content.adjustSize()
+        height = min(self._content.sizeHint().height() + 62, int(screen.height() * 0.7))
+        self.setFixedHeight(max(140, height))
+
+
 class DictPopupMixin:
     def _on_word_click(self, x: float, y: float, global_pos: QPoint):
         """Clique (sem arrastar) numa palavra da página."""
@@ -157,6 +342,46 @@ class DictPopupMixin:
                 self._dict_popup.close()
             except RuntimeError:
                 pass   # já destruído pelo Qt
-        popup = DictPopup(self, word, result)
+        popup = DictPopup(self, word, result, self._detected_lang)
         self._dict_popup = popup
+        popup.show_near(global_pos)
+
+    def _on_translate_click(self, text: str, global_pos: QPoint):
+        """Abre o popup de tradução e busca a tradução em background."""
+        cleaned = tr.clean_text(text)
+        if not cleaned:
+            return
+        if getattr(self, "_translate_popup", None) is not None:
+            try:
+                self._translate_popup.close()
+            except RuntimeError:
+                pass
+        popup = TranslatePopup(self, cleaned, loading=True)
+        self._translate_popup = popup
+        popup.show_near(global_pos)
+
+        self._trans_req_token = getattr(self, "_trans_req_token", 0) + 1
+        token = self._trans_req_token
+        threading.Thread(
+            target=self._fetch_translation_and_show,
+            args=(token, cleaned, global_pos),
+            daemon=True,
+        ).start()
+
+    def _fetch_translation_and_show(self, token: int, text: str, global_pos: QPoint):
+        result = tr.translate(text, target_lang="pt-BR")
+        if self._alive and token == getattr(self, "_trans_req_token", 0):
+            self.sig_translate.emit(text, result, global_pos)
+
+    def _show_translate_popup(self, text: str, result, global_pos: QPoint):
+        popup = getattr(self, "_translate_popup", None)
+        if popup is not None:
+            try:
+                if popup.isVisible():
+                    popup.set_result(result)
+                    return
+            except RuntimeError:
+                pass
+        popup = TranslatePopup(self, text, result=result, loading=False)
+        self._translate_popup = popup
         popup.show_near(global_pos)

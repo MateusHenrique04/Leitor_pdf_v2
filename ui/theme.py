@@ -231,6 +231,9 @@ QFrame#dictHeader {{ background: {c['panel_alt3']}; border-radius: 7px; }}
 QLabel#dictWord {{ font-size: 18px; font-weight: 700; }}
 QLabel#dictPos {{ color: {c['accent_text']}; font-size: 11px; font-weight: 700; }}
 QLabel#dictDef {{ color: {c['text_soft']}; }}
+QFrame#translateBox {{ background: {c['panel_alt3']}; border-radius: 7px; }}
+QLabel#translateText {{ color: {c['text']}; font-size: 13px; }}
+QLabel#translateOriginal {{ color: {c['text_dim']}; font-size: 11px; }}
 
 QMessageBox {{ background: {c['panel_alt']}; }}
 """

@@ -41,6 +41,8 @@ class HighlightsMixin:
             action.triggered.connect(
                 lambda _=False, c=color: self._create_highlight(path, selection, c))
         menu.addSeparator()
+        menu.addAction("Traduzir seleção").triggered.connect(
+            lambda: self._on_translate_click(selection.text, global_pos))
         menu.addAction("Copiar texto").triggered.connect(
             lambda: QGuiApplication.clipboard().setText(selection.text))
         menu.addAction("Cancelar")
@@ -120,6 +122,8 @@ class HighlightsMixin:
             lambda: self._edit_note(path, page, hid, note))
         menu.addAction("Ver definição").triggered.connect(
             lambda: self._on_word_click(x, y, global_pos))
+        menu.addAction("Traduzir trecho").triggered.connect(
+            lambda: self._on_translate_click(text, global_pos))
         menu.addAction("Copiar texto").triggered.connect(
             lambda: QGuiApplication.clipboard().setText(text))
         menu.addSeparator()

@@ -102,6 +102,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_book_opened = Signal(str, object, int)
     sig_book_failed = Signal(str, str, int)
     sig_dict = Signal(str, object, object)
+    sig_translate = Signal(str, object, object)
     sig_lib_changed = Signal()
     sig_search_done = Signal(int, list)
     sig_remote_progress = Signal(str, int, int)
@@ -178,6 +179,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._highlight_color_hex = HIGHLIGHT_COLORS[self._pref_highlight_label]
         self._reading_highlight_color_hex = HIGHLIGHT_COLORS[self._pref_reading_hl_label]
         self._dict_popup = None
+        self._translate_popup = None
 
         self.player.volume = self._pref_volume
         self._init_search()
@@ -270,6 +272,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_book_opened.connect(self._on_book_opened)
         self.sig_book_failed.connect(self._on_book_open_failed)
         self.sig_dict.connect(self._show_dict_popup)
+        self.sig_translate.connect(self._show_translate_popup)
         self.sig_search_done.connect(self._on_search_done)
         self.sig_lib_changed.connect(self._on_lib_changed)
         self.sig_remote_progress.connect(self._on_remote_progress)
