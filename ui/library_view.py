@@ -1,0 +1,656 @@
+"""
+ui/library_view.py — tela de biblioteca em grade (capas, progresso, busca).
+
+Substitui a lista de livros da barra lateral. É uma "página" inteira do
+QStackedWidget central do app: aparece ao iniciar e quando o usuário clica em
+"Biblioteca" (Ctrl+B); escolher um livro volta para a leitura.
+
+Capas: primeira página do PDF, renderizada numa thread de fundo e guardada em
+disco (config.COVERS_DIR). Uma capa só é refeita se o arquivo mudar.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pymupdf as fitz
+from PySide6.QtCore import (
+    QObject,
+    QPoint,
+    QRect,
+    QRectF,
+    QRunnable,
+    QSize,
+    Qt,
+    QThreadPool,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QPixmap,
+    QShortcut,
+)
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QProgressBar,
+    QPushButton,
+    QStyle,
+    QStyledItemDelegate,
+    QVBoxLayout,
+    QWidget,
+)
+
+from config import COVERS_DIR, C
+from ui.icons import icon
+from ui.topbar import clean_book_title
+
+COVER_W, COVER_H = 150, 200
+CELL_W, CELL_H = 178, 300
+_DPR = 2.0                      # capas guardadas com o dobro da resolução (telas HiDPI)
+
+PathRole = Qt.ItemDataRole.UserRole + 1
+TitleRole = Qt.ItemDataRole.UserRole + 2
+SubRole = Qt.ItemDataRole.UserRole + 3
+ProgressRole = Qt.ItemDataRole.UserRole + 4
+
+SORTS = ("Recentes", "Título", "Progresso")
+FILTERS = ("Todos", "Lendo", "Lidos")
+
+
+# ──────────────────────────────────────────────────────────────────
+# Dados
+# ──────────────────────────────────────────────────────────────────
+
+def entries_from_library(books: dict) -> list[dict]:
+    """Converte `data.library.all_books()` (chave = caminho) em entradas da grade.
+    Registros cujo arquivo não existe mais são omitidos."""
+    out = []
+    for path, meta in books.items():
+        if not os.path.exists(path):
+            continue
+        out.append({
+            "path": path,
+            "title": clean_book_title(Path(path).stem),
+            "last_page": int(meta.get("last_page", 0) or 0),
+            "total_pages": int(meta.get("total_pages", 0) or 0),
+            "finished": bool(meta.get("finished", False)),
+            "updated_at": int(meta.get("updated_at", 0) or 0),
+        })
+    return out
+
+
+def _progress(e: dict) -> float:
+    if e["finished"]:
+        return 1.0
+    total = e["total_pages"]
+    return min(1.0, e["last_page"] / total) if total > 0 else 0.0
+
+
+# ──────────────────────────────────────────────────────────────────
+# Capas (thread de fundo)
+# ──────────────────────────────────────────────────────────────────
+
+def _cover_cache_file(path: str) -> Path:
+    st = os.stat(path)
+    key = f"{path}|{st.st_size}|{int(st.st_mtime)}"
+    return COVERS_DIR / (hashlib.sha1(key.encode("utf-8")).hexdigest() + ".png")
+
+
+class _CoverSignals(QObject):
+    ready = Signal(str, QImage, int)     # caminho, capa (nula se falhou), nº de páginas
+
+
+class _CoverJob(QRunnable):
+    def __init__(self, path: str, signals: _CoverSignals):
+        super().__init__()
+        self._path = path
+        self._signals = signals
+
+    def run(self):
+        img, pages = QImage(), 0
+        try:
+            with fitz.open(self._path) as doc:
+                if doc.needs_pass or doc.page_count == 0:
+                    raise ValueError("PDF sem capa disponível")
+                pages = doc.page_count
+                cache = _cover_cache_file(self._path)
+                if cache.exists():
+                    img = QImage(str(cache))
+                if img.isNull():
+                    page = doc[0]
+                    rect = page.rect
+                    zoom = min(COVER_H * _DPR / max(rect.height, 1),
+                               COVER_W * _DPR / max(rect.width, 1))
+                    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+                    img = QImage(pix.samples, pix.width, pix.height, pix.stride,
+                                 QImage.Format.Format_RGB888).copy()
+                    try:
+                        COVERS_DIR.mkdir(parents=True, exist_ok=True)
+                        img.save(str(cache), "PNG")
+                    except Exception:
+                        pass
+        except Exception:
+            img = QImage()
+        self._signals.ready.emit(self._path, img, pages)
+
+
+# ──────────────────────────────────────────────────────────────────
+# Delegate: desenha capa + barra de progresso + título + subtítulo
+# ──────────────────────────────────────────────────────────────────
+
+class _BookDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        return QSize(CELL_W, CELL_H)
+
+    def paint(self, p: QPainter, option, index):
+        p.save()
+        p.setRenderHints(QPainter.RenderHint.Antialiasing
+                         | QPainter.RenderHint.SmoothPixmapTransform)
+        cell = QRectF(option.rect).adjusted(3, 3, -3, -3)
+
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if selected or hover:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(C["select_bg"] if selected else C["panel_alt"]))
+            p.drawRoundedRect(cell, 8, 8)
+        if option.state & QStyle.StateFlag.State_HasFocus:
+            p.setPen(QPen(QColor(C["accent"]), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(cell.adjusted(0.75, 0.75, -0.75, -0.75), 8, 8)
+
+        x = option.rect.x() + (option.rect.width() - COVER_W) // 2
+        top = option.rect.y() + 12
+
+        # capa (alinhada à base da área reservada, centrada na horizontal)
+        pm = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(pm, QPixmap) and not pm.isNull():
+            lw, lh = pm.width() / _DPR, pm.height() / _DPR
+            s = min(COVER_W / lw, COVER_H / lh)
+            w, h = round(lw * s), round(lh * s)
+            cover = QRect(x + (COVER_W - w) // 2, top + COVER_H - h, w, h)
+            p.drawPixmap(cover, pm)
+        else:
+            cover = QRect(x, top, COVER_W, COVER_H)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(C["panel_alt3"]))
+            p.drawRoundedRect(cover, 4, 4)
+            p.setPen(QColor(C["text_dim"]))
+            p.drawText(cover, Qt.AlignmentFlag.AlignCenter, "PDF")
+        p.setPen(QPen(QColor(C["border_soft"]), 1))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRect(cover.adjusted(0, 0, -1, -1))
+
+        prog = float(index.data(ProgressRole) or 0.0)
+        if prog >= 0.999 and (index.data(SubRole) or "") == "Lido":
+            badge = QRectF(cover.right() - 50, cover.top() + 6, 44, 18)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(0, 0, 0, 185))
+            p.drawRoundedRect(badge, 9, 9)
+            bf = option.font
+            bf.setPointSizeF(max(bf.pointSizeF() - 1.5, 7.0))
+            bf.setBold(True)
+            p.setFont(bf)
+            p.setPen(QColor(C["accent_text"]))
+            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "✓ Lido")
+            p.setFont(option.font)
+
+        # progresso
+        bar = QRectF(x, top + COVER_H + 8, COVER_W, 3)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(C["border_soft"]))
+        p.drawRoundedRect(bar, 1.5, 1.5)
+        if prog > 0:
+            p.setBrush(QColor(C["accent"]))
+            p.drawRoundedRect(QRectF(bar.x(), bar.y(), bar.width() * prog, bar.height()), 1.5, 1.5)
+
+        # título (até 2 linhas, o excedente é cortado)
+        title_rect = QRect(x, int(bar.bottom()) + 8, COVER_W, 34)
+        p.setPen(QColor(C["text"]))
+        p.setClipRect(title_rect)
+        p.drawText(title_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+                                   | Qt.TextFlag.TextWordWrap),
+                   index.data(TitleRole) or "")
+        p.setClipping(False)
+
+        # subtítulo
+        font = option.font
+        font.setPointSizeF(max(font.pointSizeF() - 1.0, 7.0))
+        p.setFont(font)
+        p.setPen(QColor(C["text_dim"]))
+        p.drawText(QRect(x, title_rect.bottom() + 2, COVER_W, 16),
+                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+                   index.data(SubRole) or "")
+        p.restore()
+
+
+class _SortButton(QPushButton):
+    """Botão que abre um menu de opções exclusivas (mesmo visual dos menus do app)."""
+    chosen = Signal(str)
+
+    def __init__(self, label: str, options, current: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("menuButton")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setIcon(icon("chev_down", C["text_dim"]))
+        self.setIconSize(QSize(12, 12))
+        self._label, self._options, self._current = label, tuple(options), current
+        self.clicked.connect(self._popup)
+        self._sync_text()
+
+    def current(self) -> str:
+        return self._current
+
+    def _sync_text(self):
+        self.setText(f"{self._label}: {self._current}  ")
+
+    def _popup(self):
+        menu = QMenu(self)
+        for opt in self._options:
+            act = menu.addAction(opt)
+            act.setCheckable(True)
+            act.setChecked(opt == self._current)
+            act.setData(opt)
+        act = menu.exec(self.mapToGlobal(QPoint(0, self.height() + 2)))
+        if act is not None and act.data() != self._current:
+            self._current = act.data()
+            self._sync_text()
+            self.chosen.emit(self._current)
+
+
+# ──────────────────────────────────────────────────────────────────
+# Tela
+# ──────────────────────────────────────────────────────────────────
+
+class LibraryView(QWidget):
+    book_selected = Signal(str)
+    open_file_requested = Signal()
+    remove_requested = Signal(str)
+    back_requested = Signal()            # "Continuar lendo"
+    files_dropped = Signal(list)         # PDFs arrastados para a janela
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("library")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAcceptDrops(True)
+
+        self._entries: list[dict] = []
+        self._items: dict[str, QListWidgetItem] = {}
+        self._covers: dict[str, QPixmap] = {}
+        self._page_hint: dict[str, int] = {}     # nº de páginas lido do PDF (livros nunca abertos)
+        self._pending: set[str] = set()          # capas em processamento
+        self._failed: set[str] = set()           # PDFs sem capa (protegidos/corrompidos)
+        self._filter = "Todos"
+
+        # Uma thread só: o PyMuPDF não é seguro para uso concorrente.
+        self._pool = QThreadPool(self)
+        self._pool.setMaxThreadCount(1)
+        self._signals = _CoverSignals()
+        self._signals.ready.connect(self._on_cover)
+
+        # ── cabeçalho ───────────────────────────────────
+        title = QLabel("Livros")
+        title.setObjectName("libTitle")
+        self._count = QLabel("")
+        self._count.setObjectName("muted")
+        self._back = QPushButton()
+        self._back.setObjectName("primary")
+        self._back.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._back.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._back.clicked.connect(self.back_requested)
+        self._back.hide()
+
+        head = QHBoxLayout()
+        head.setSpacing(10)
+        head.addWidget(title)
+        head.addWidget(self._count, 0, Qt.AlignmentFlag.AlignBottom)
+        head.addStretch(1)
+        head.addWidget(self._back)
+
+        seg = QFrame()
+        seg.setObjectName("segmented")
+        seg_lay = QHBoxLayout(seg)
+        seg_lay.setContentsMargins(2, 2, 2, 2)
+        seg_lay.setSpacing(2)
+        group = QButtonGroup(self)
+        group.setExclusive(True)
+        for name in FILTERS:
+            b = QPushButton(name)
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.setMinimumWidth(72)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.setChecked(name == self._filter)
+            b.clicked.connect(lambda _=False, n=name: self._set_filter(n))
+            group.addButton(b)
+            seg_lay.addWidget(b)
+
+        self._sort = _SortButton("Ordenar", SORTS, SORTS[0])
+        self._sort.chosen.connect(lambda _s: self._rebuild())
+
+        self._search = QLineEdit()
+        self._search.setPlaceholderText("Buscar livro…  (Ctrl+F)")
+        self._search.setClearButtonEnabled(True)
+        self._search.setFixedWidth(240)
+        self._search.textChanged.connect(lambda _t: self._rebuild())
+
+        add = QPushButton("  Abrir PDF…")
+        add.setObjectName("ghost")
+        add.setIcon(icon("folder", C["text_soft"]))
+        add.setIconSize(QSize(15, 15))
+        add.setCursor(Qt.CursorShape.PointingHandCursor)
+        add.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        add.setToolTip("Abrir PDF  (Ctrl+O) — ou arraste arquivos para cá")
+        add.clicked.connect(self.open_file_requested)
+
+        tools = QHBoxLayout()
+        tools.setSpacing(10)
+        tools.addWidget(seg)
+        tools.addWidget(self._sort)
+        tools.addStretch(1)
+        tools.addWidget(self._search)
+        tools.addWidget(add)
+
+        # ── grade ───────────────────────────────────────
+        self._list = QListWidget()
+        self._list.setObjectName("bookGrid")
+        self._list.setViewMode(QListView.ViewMode.IconMode)
+        self._list.setResizeMode(QListView.ResizeMode.Adjust)
+        self._list.setMovement(QListView.Movement.Static)
+        self._list.setWrapping(True)
+        self._list.setUniformItemSizes(True)
+        self._list.setGridSize(QSize(CELL_W, CELL_H))
+        self._list.setSpacing(0)
+        self._list.setMouseTracking(True)
+        self._list.setVerticalScrollMode(QListView.ScrollMode.ScrollPerPixel)
+        self._list.verticalScrollBar().setSingleStep(32)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.setItemDelegate(_BookDelegate(self._list))
+        self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._list.itemClicked.connect(self._activate)
+        self._list.itemActivated.connect(self._activate)     # Enter no teclado
+        self._list.customContextMenuRequested.connect(self._context_menu)
+
+        self._empty = QLabel()
+        self._empty.setObjectName("muted")
+        self._empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        # ── card "Continuar lendo" ──────────────────────
+        self._hero_path: str | None = None
+        self._hero = QFrame()
+        self._hero.setObjectName("heroCard")
+        self._hero.setStyleSheet(
+            f"QFrame#heroCard {{ background: {C['panel_alt']};"
+            f" border: 1px solid {C['border_soft']}; border-radius: 12px; }}"
+        )
+        hl = QHBoxLayout(self._hero)
+        hl.setContentsMargins(16, 14, 20, 14)
+        hl.setSpacing(16)
+        self._hero_cover = QLabel()
+        self._hero_cover.setFixedSize(58, 78)
+        self._hero_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._hero_cover.setStyleSheet(
+            f"background: {C['panel_alt3']}; border-radius: 4px; color: {C['text_dim']};")
+        self._hero_cover.setText("PDF")
+        hl.addWidget(self._hero_cover)
+
+        hinfo = QVBoxLayout()
+        hinfo.setSpacing(4)
+        eyebrow = QLabel("CONTINUAR LENDO")
+        eyebrow.setStyleSheet(
+            f"color: {C['accent_text']}; font-size: 10px; font-weight: 700; letter-spacing: 0.6px;")
+        self._hero_title = QLabel("")
+        self._hero_title.setStyleSheet("font-size: 15px; font-weight: 700;")
+        self._hero_sub = QLabel("")
+        self._hero_sub.setObjectName("muted")
+        self._hero_bar = QProgressBar()
+        self._hero_bar.setObjectName("bookProgress")
+        self._hero_bar.setTextVisible(False)
+        self._hero_bar.setRange(0, 1000)
+        self._hero_bar.setMaximumWidth(420)
+        self._hero_bar.setFixedHeight(4)
+        hinfo.addWidget(eyebrow)
+        hinfo.addWidget(self._hero_title)
+        hinfo.addWidget(self._hero_sub)
+        hinfo.addWidget(self._hero_bar)
+        hl.addLayout(hinfo, 1)
+
+        hero_btn = QPushButton("  Continuar")
+        hero_btn.setObjectName("primary")
+        hero_btn.setIcon(icon("play", C["on_accent"]))
+        hero_btn.setIconSize(QSize(13, 13))
+        hero_btn.setFixedSize(138, 36)
+        hero_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        hero_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        hero_btn.clicked.connect(
+            lambda: self._hero_path and self.book_selected.emit(self._hero_path))
+        hl.addWidget(hero_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._hero.hide()
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(28, 20, 28, 8)
+        lay.setSpacing(14)
+        lay.addLayout(head)
+        lay.addWidget(self._hero)
+        lay.addLayout(tools)
+        lay.addWidget(self._list, 1)
+        lay.addWidget(self._empty, 1)
+
+        # Ctrl+F só vale enquanto esta tela está visível.
+        sc = QShortcut(QKeySequence("Ctrl+F"), self)
+        sc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        sc.activated.connect(self.focus_search)
+
+    # — API ——————————————————————————————————————————————
+    def set_books(self, entries: list[dict]):
+        self._entries = entries
+        self._rebuild()
+
+    def set_current_book(self, title: str | None):
+        """Mostra (ou esconde) o botão que volta ao livro aberto."""
+        if title:
+            shown = title if len(title) <= 34 else title[:33] + "…"
+            self._back.setText(f"Continuar: {shown}")
+            self._back.show()
+        else:
+            self._back.hide()
+
+    def focus_search(self):
+        self._search.setFocus()
+        self._search.selectAll()
+
+    # — filtro / ordenação ————————————————————————————————
+    def _set_filter(self, name: str):
+        self._filter = name
+        self._rebuild()
+
+    def _visible_entries(self) -> list[dict]:
+        q = self._search.text().strip().lower()
+        res = []
+        for e in self._entries:
+            if q and q not in e["title"].lower():
+                continue
+            if self._filter == "Lendo" and e["finished"]:
+                continue
+            if self._filter == "Lidos" and not e["finished"]:
+                continue
+            res.append(e)
+        key = self._sort.current()
+        if key == "Título":
+            res.sort(key=lambda e: e["title"].lower())
+        elif key == "Progresso":
+            res.sort(key=lambda e: (-_progress(e), e["title"].lower()))
+        else:
+            res.sort(key=lambda e: (-e["updated_at"], e["title"].lower()))
+        return res
+
+    def _subtitle(self, e: dict) -> str:
+        if e["finished"]:
+            return "Lido"
+        total = e["total_pages"] or self._page_hint.get(e["path"], 0)
+        if total <= 0:
+            return ""
+        if e["last_page"] > 0:
+            return f"Pág. {e['last_page'] + 1} de {total}"
+        return f"{total} páginas"
+
+    def _rebuild(self):
+        scroll = self._list.verticalScrollBar().value()
+        self._list.clear()
+        self._items.clear()
+        entries = self._visible_entries()
+        n = len(entries)
+        self._count.setText(f"{n} livro" + ("" if n == 1 else "s"))
+        if not entries:
+            self._empty.setText(
+                "Sua biblioteca está vazia.\nClique em “Abrir PDF…” ou arraste arquivos para cá."
+                if not self._entries else "Nenhum livro encontrado.")
+        self._empty.setVisible(not entries)
+        self._list.setVisible(bool(entries))
+        for e in entries:
+            it = QListWidgetItem()
+            it.setToolTip(e["title"])
+            it.setData(PathRole, e["path"])
+            it.setData(TitleRole, e["title"])
+            it.setData(ProgressRole, _progress(e))
+            it.setData(SubRole, self._subtitle(e))
+            it.setSizeHint(QSize(CELL_W, CELL_H))
+            pm = self._covers.get(e["path"])
+            if pm is not None:
+                it.setData(Qt.ItemDataRole.DecorationRole, pm)
+            self._list.addItem(it)
+            self._items[e["path"]] = it
+            self._request_cover(e["path"], bool(e["total_pages"]))
+        self._update_hero()
+        self._list.verticalScrollBar().setValue(scroll)
+
+    def _update_hero(self):
+        q = self._search.text().strip()
+        unfinished = [e for e in self._entries if not e["finished"]]
+        if q or not unfinished:
+            self._hero_path = None
+            self._hero.hide()
+            return
+        best = max(unfinished, key=lambda e: e["updated_at"])
+        self._hero_path = best["path"]
+        self._hero_title.setText(best["title"])
+        prog = _progress(best)
+        pct = int(round(prog * 100))
+        sub = self._subtitle(best)
+        self._hero_sub.setText(f"{sub}  ·  {pct}%" if sub else f"{pct}%")
+        self._hero_bar.setValue(int(prog * 1000))
+        self._sync_hero_cover()
+        self._hero.show()
+
+    def _sync_hero_cover(self):
+        pm = self._covers.get(self._hero_path) if self._hero_path else None
+        if pm is not None and not pm.isNull():
+            scaled = pm.scaled(58 * int(_DPR), 78 * int(_DPR),
+                               Qt.AspectRatioMode.KeepAspectRatio,
+                               Qt.TransformationMode.SmoothTransformation)
+            scaled.setDevicePixelRatio(_DPR)
+            self._hero_cover.setPixmap(scaled)
+        else:
+            self._hero_cover.clear()
+            self._hero_cover.setText("PDF")
+
+    # — capas ——————————————————————————————————————————————
+    def _request_cover(self, path: str, pages_known: bool):
+        if path in self._pending or path in self._failed:
+            return
+        if path in self._covers and (pages_known or path in self._page_hint):
+            return
+        self._pending.add(path)
+        self._pool.start(_CoverJob(path, self._signals))
+
+    def _on_cover(self, path: str, img: QImage, pages: int):
+        self._pending.discard(path)
+        if img.isNull():
+            self._failed.add(path)
+            return
+        pm = QPixmap.fromImage(img)
+        pm.setDevicePixelRatio(_DPR)
+        self._covers[path] = pm
+        if path == self._hero_path:
+            self._sync_hero_cover()
+        if pages:
+            self._page_hint[path] = pages
+        it = self._items.get(path)
+        if it is None:                       # filtrado/reconstruído nesse meio tempo
+            return
+        it.setData(Qt.ItemDataRole.DecorationRole, pm)
+        e = next((x for x in self._entries if x["path"] == path), None)
+        if e is not None:
+            it.setData(SubRole, self._subtitle(e))
+        self._list.update(self._list.indexFromItem(it))
+
+    # — interação ———————————————————————————————————————————
+    def _activate(self, it: QListWidgetItem):
+        if self.isVisible():                 # clique + activated podem chegar juntos
+            self.book_selected.emit(it.data(PathRole))
+
+    def _context_menu(self, pos):
+        it = self._list.itemAt(pos)
+        if it is None:
+            return
+        path = it.data(PathRole)
+        menu = QMenu(self)
+        a_open = menu.addAction("Abrir")
+        a_dir = menu.addAction("Mostrar na pasta")
+        menu.addSeparator()
+        a_rm = menu.addAction("Remover da biblioteca")
+        act = menu.exec(self._list.viewport().mapToGlobal(pos))
+        if act is a_open:
+            self.book_selected.emit(path)
+        elif act is a_dir:
+            _reveal_in_folder(path)
+        elif act is a_rm:
+            self.remove_requested.emit(path)
+
+    # — arrastar e soltar ——————————————————————————————————————
+    @staticmethod
+    def _dropped_pdfs(event) -> list[str]:
+        paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
+        return [p for p in paths if p.lower().endswith(".pdf")]
+
+    def dragEnterEvent(self, event):
+        if self._dropped_pdfs(event):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        pdfs = self._dropped_pdfs(event)
+        if pdfs:
+            event.acceptProposedAction()
+            self.files_dropped.emit(pdfs)
+
+
+def _reveal_in_folder(path: str):
+    try:
+        if sys.platform == "win32":
+            subprocess.Popen(["explorer", f"/select,{os.path.normpath(path)}"])
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", "-R", path])
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+    except Exception:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))

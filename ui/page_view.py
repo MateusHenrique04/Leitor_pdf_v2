@@ -28,18 +28,38 @@ from PySide6.QtCore import (
     QRectF,
     Qt,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
-from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QTransform,
+)
 from PySide6.QtWidgets import (
     QFrame,
+    QGraphicsDropShadowEffect,
     QGraphicsPixmapItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
 )
 
-from config import MAX_RENDER_PIXELS, PAGE_MARGIN_PT, C
+from config import (
+    COLUMN_MAX_WIDTH_PX,
+    DEFAULT_FIT_MODE,
+    DEFAULT_PAGE_THEME,
+    FIT_MODES,
+    MAX_RENDER_PIXELS,
+    PAGE_MARGIN_PT,
+    PAGE_THEMES,
+    C,
+)
 
 log = logging.getLogger(__name__)
 
@@ -51,22 +71,91 @@ ZOOM_STEP = 0.25
 _Z_PAPER, _Z_PAGE, _Z_SAVED, _Z_SEARCH, _Z_CHUNK, _Z_WORD, _Z_SELECTION = range(7)
 
 
+# Tabela de luminância para o tema escuro: branco (255) → #1E1E1E (30),
+# preto (0) → #DCDCDC (220). Uma única chamada `translate` em C é instantânea.
+_DARK_LUT = bytes(
+    int(round(220 - (v / 255.0) * (220 - 30))) for v in range(256)
+)
+
+
+def _paper_color(theme: str) -> QColor:
+    if theme == "sepia":
+        return QColor(C["page_sepia_bg"])
+    if theme == "escuro":
+        return QColor(C["page_dark_bg"])
+    return QColor("#FFFFFF")
+
+
+def _tint_page_image(img: QImage, theme: str) -> QImage:
+    """Devolve uma cópia da imagem ajustada ao tema da página."""
+    if theme == "sepia":
+        out = img.convertToFormat(QImage.Format.Format_RGB32)
+        p = QPainter(out)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
+        p.fillRect(out.rect(), QColor(C["page_sepia_bg"]))
+        p.end()
+        return out
+    if theme == "escuro":
+        rgb = img.convertToFormat(QImage.Format.Format_RGB888)
+        w, h, bpl = rgb.width(), rgb.height(), rgb.bytesPerLine()
+        raw = bytes(rgb.constBits())
+        if bpl == w * 3:
+            mapped = raw.translate(_DARK_LUT)
+            return QImage(mapped, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+        out = QImage(w, h, QImage.Format.Format_RGB888)
+        for y in range(h):
+            row = raw[y * bpl:y * bpl + w * 3].translate(_DARK_LUT)
+            out_ptr = out.scanLine(y)
+            out_ptr[:w * 3] = row
+        return out
+    return img
+
+
 class _HighlightItem(QGraphicsRectItem):
-    """Retângulo de grifo pintado em modo Multiply: sobre papel branco fica
-    a cor do marca-texto e o texto preto continua preto e nítido, como um
-    marcador de verdade — em vez de um véu translúcido que desbota a letra."""
+    """Retângulo de grifo com cantos arredondados.
+
+    Sobre página clara ou sépia usa modo Multiply (o texto preto continua
+    nítido como marca-texto real). Sobre página escura usa SourceOver com
+    opacidade suave, senão o Multiply sumiria no fundo escuro.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._dark_page = False
+        self._underline = False
+        self._radius = 2.5
 
     def paint(self, painter, option, widget=None):
+        rect = self.rect()
+        if rect.isEmpty():
+            return
         painter.save()
-        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
-        super().paint(painter, option, widget)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        mode = (QPainter.CompositionMode.CompositionMode_SourceOver
+                if self._dark_page else QPainter.CompositionMode.CompositionMode_Multiply)
+        painter.setCompositionMode(mode)
+        painter.setPen(Qt.PenStyle.NoPen)
+        brush = self.brush()
+        path = QPainterPath()
+        r = min(self._radius, rect.width() / 2.0, rect.height() / 2.0)
+        path.addRoundedRect(rect, r, r)
+        painter.fillPath(path, brush)
+        if self._underline:
+            bar_h = max(1.3, min(2.2, rect.height() * 0.14))
+            bar = QRectF(rect.left(), rect.bottom() - bar_h, rect.width(), bar_h)
+            c = QColor(brush.color())
+            c.setAlphaF(min(0.95, c.alphaF() * 2.1))
+            bar_path = QPainterPath()
+            bar_path.addRoundedRect(bar, bar_h / 2.0, bar_h / 2.0)
+            painter.fillPath(bar_path, QBrush(c))
         painter.restore()
 
 
 class PageView(QGraphicsView):
     clicked = Signal(float, float, QPoint)        # x, y em pontos PDF + posição global
     right_clicked = Signal(float, float)
-    selected = Signal(float, float, float, float)  # retângulo selecionado (pontos PDF)
+    selected = Signal(object, QPoint)             # TextSelection + posição global
+    no_text = Signal()                            # arrasto em página sem texto
     page_step = Signal(int)                       # roda do mouse sem o que rolar: ±1
     zoom_changed = Signal(float)
     _rendered = Signal(int, int, float, QImage)   # token, página, escala, imagem
@@ -95,6 +184,11 @@ class PageView(QGraphicsView):
         self._paper = self._scene.addRect(
             QRectF(), QPen(Qt.PenStyle.NoPen), QBrush(QColor("#FFFFFF")))
         self._paper.setZValue(_Z_PAPER)
+        shadow = QGraphicsDropShadowEffect()
+        shadow.setBlurRadius(24)
+        shadow.setOffset(0, 4)
+        shadow.setColor(QColor(0, 0, 0, 140))
+        self._paper.setGraphicsEffect(shadow)
         self._pix = QGraphicsPixmapItem()
         self._pix.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
         self._pix.setZValue(_Z_PAGE)
@@ -102,10 +196,8 @@ class PageView(QGraphicsView):
         self._scene.addItem(self._pix)
 
         self._layers: dict[int, list[_HighlightItem]] = {
-            _Z_SAVED: [], _Z_SEARCH: [], _Z_CHUNK: [], _Z_WORD: [],
+            _Z_SAVED: [], _Z_SEARCH: [], _Z_CHUNK: [], _Z_WORD: [], _Z_SELECTION: [],
         }
-        self._sel_item: QGraphicsRectItem | None = None
-        self._sel_color = C["info"]
 
         # Estado
         self._renderer = None
@@ -113,15 +205,18 @@ class PageView(QGraphicsView):
         self._pw = 612.0
         self._ph = 792.0
         self._zoom = 1.0
-        self._fit_mode = "largura"
+        self._fit_mode = DEFAULT_FIT_MODE
+        self._page_theme = DEFAULT_PAGE_THEME
+        self._raw_img: QImage | None = None
         self._scale = 1.0          # px lógicos por ponto PDF (ajuste × zoom)
         self._pix_scale = 0.0      # px por ponto da imagem atualmente exibida
         self._token = 0
-        self._hl_mode = False
+        self._anchor: tuple[float, float] | None = None   # início da seleção
+        self._selection = None
+        self.mark_mode = False
         self._press: QPoint | None = None
         self._pan_last: QPoint | None = None
         self._moved = False
-        self._sel_origin = QPointF()
         self._zoom_accum = 0
 
         self._render_timer = QTimer(self)
@@ -135,6 +230,14 @@ class PageView(QGraphicsView):
             anim.setDuration(240)
             anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
+        # Interpolação suave entre palavras na mesma linha (estilo karaokê).
+        self._word_anim_from = QRectF()
+        self._word_anim_to = QRectF()
+        self._word_anim = QVariantAnimation(self)
+        self._word_anim.setDuration(75)
+        self._word_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._word_anim.valueChanged.connect(self._on_word_anim_tick)
+
     # ──────────────────────────────────────────────────────────────
     # Página
     # ──────────────────────────────────────────────────────────────
@@ -147,11 +250,16 @@ class PageView(QGraphicsView):
     def fit_mode(self) -> str:
         return self._fit_mode
 
+    @property
+    def page_theme(self) -> str:
+        return self._page_theme
+
     def clear(self):
         """Esvazia a tela (nenhum livro aberto)."""
         self._renderer = None
         self._page = -1
         self._token += 1
+        self._raw_img = None
         self._paper.setRect(QRectF())
         self._pix.setVisible(False)
         self._scene.setSceneRect(QRectF())
@@ -163,9 +271,12 @@ class PageView(QGraphicsView):
         o papel branco já aparece no mesmo instante, sem piscar."""
         self._renderer = renderer
         self._page = n
+        self.clear_selection()
         self._pw, self._ph = renderer.page_size(n)
         m = PAGE_MARGIN_PT
         self._scene.setSceneRect(QRectF(-m, -m, self._pw + 2 * m, self._ph + 2 * m))
+        self._raw_img = None
+        self._paper.setBrush(QBrush(_paper_color(self._page_theme)))
         self._paper.setRect(QRectF(0, 0, self._pw, self._ph))
         self._pix.setVisible(False)
         self._pix_scale = 0.0
@@ -195,16 +306,40 @@ class PageView(QGraphicsView):
             return
         m = PAGE_MARGIN_PT
         sw, sh = self._pw + 2 * m, self._ph + 2 * m
-        fit = vw / sw if self._fit_mode == "largura" else min(vw / sw, vh / sh)
+        if self._fit_mode == "coluna":
+            fit = min(vw / sw, COLUMN_MAX_WIDTH_PX / sw)
+        elif self._fit_mode == "largura":
+            fit = vw / sw
+        else:
+            fit = min(vw / sw, vh / sh)
         self._scale = max(0.05, fit * self._zoom)
         self.setTransform(QTransform.fromScale(self._scale, self._scale))
         self._update_cursor()
 
-    def restore(self, zoom: float, fit_mode: str):
-        """Aplica zoom/modo salvos nas preferências, sem sinais nem redesenho
+    def restore(self, zoom: float, fit_mode: str, page_theme: str | None = None):
+        """Aplica zoom/modo/tema salvos nas preferências, sem sinais nem redesenho
         (usado uma vez, antes de qualquer página existir)."""
         self._zoom = max(ZOOM_MIN, min(ZOOM_MAX, zoom))
-        self._fit_mode = fit_mode if fit_mode in ("largura", "pagina") else "largura"
+        self._fit_mode = fit_mode if fit_mode in FIT_MODES else DEFAULT_FIT_MODE
+        if page_theme in PAGE_THEMES:
+            self._page_theme = page_theme
+            self._paper.setBrush(QBrush(_paper_color(page_theme)))
+
+    def set_page_theme(self, theme: str):
+        """Troca entre original, sépia e escuro sem re-renderizar o PDF."""
+        theme = theme if theme in PAGE_THEMES else DEFAULT_PAGE_THEME
+        if theme == self._page_theme:
+            return
+        self._page_theme = theme
+        self._paper.setBrush(QBrush(_paper_color(theme)))
+        if self._raw_img is not None and not self._raw_img.isNull():
+            themed = _tint_page_image(self._raw_img, theme)
+            self._pix.setPixmap(QPixmap.fromImage(themed))
+        dark = theme == "escuro"
+        for items in self._layers.values():
+            for it in items:
+                it._dark_page = dark
+                it.update()
 
     def set_zoom(self, zoom: float):
         zoom = max(ZOOM_MIN, min(ZOOM_MAX, round(zoom, 2)))
@@ -222,7 +357,7 @@ class PageView(QGraphicsView):
         self.set_zoom(self._zoom - ZOOM_STEP)
 
     def set_fit_mode(self, mode: str):
-        self._fit_mode = mode if mode in ("largura", "pagina") else "largura"
+        self._fit_mode = mode if mode in FIT_MODES else DEFAULT_FIT_MODE
         self.reset_view()
 
     def reset_view(self):
@@ -271,7 +406,9 @@ class PageView(QGraphicsView):
     def _on_rendered(self, token: int, n: int, _scale: float, img: QImage):
         if token != self._token or n != self._page or img.isNull():
             return
-        self._pix.setPixmap(QPixmap.fromImage(img))
+        self._raw_img = img
+        themed = _tint_page_image(img, self._page_theme)
+        self._pix.setPixmap(QPixmap.fromImage(themed))
         self._pix.setScale(self._pw / img.width())
         self._pix_scale = img.width() / self._pw
         self._pix.setVisible(True)
@@ -283,6 +420,9 @@ class PageView(QGraphicsView):
     def _set_layer(self, z: int, rects: list[dict]):
         """Atualiza uma camada reaproveitando os itens que já existem — a
         troca de palavra durante a leitura não aloca nem destrói nada."""
+        dark = self._page_theme == "escuro"
+        underline = (z == _Z_WORD)
+        opacity_cap = 0.16 if (dark and z == _Z_CHUNK) else (0.34 if dark else 1.0)
         items = self._layers[z]
         while len(items) > len(rects):
             self._scene.removeItem(items.pop())
@@ -293,10 +433,26 @@ class PageView(QGraphicsView):
             self._scene.addItem(it)
             items.append(it)
         for it, h in zip(items, rects, strict=True):
+            it._dark_page = dark
+            it._underline = underline
             it.setRect(QRectF(h["x0"], h["y0"], h["x1"] - h["x0"], h["y1"] - h["y0"]))
             color = QColor(h.get("color", C["info"]))
-            color.setAlphaF(float(h.get("opacity", 0.35)))
+            color.setAlphaF(min(opacity_cap, float(h.get("opacity", 0.35))))
             it.setBrush(QBrush(color))
+
+    def _on_word_anim_tick(self, value):
+        items = self._layers[_Z_WORD]
+        if len(items) != 1:
+            return
+        t = float(value)
+        a, b = self._word_anim_from, self._word_anim_to
+        rect = QRectF(
+            a.x() + (b.x() - a.x()) * t,
+            a.y() + (b.y() - a.y()) * t,
+            a.width() + (b.width() - a.width()) * t,
+            a.height() + (b.height() - a.height()) * t,
+        )
+        items[0].setRect(rect)
 
     def set_saved_highlights(self, rects: list[dict]):
         self._set_layer(_Z_SAVED, rects)
@@ -308,6 +464,28 @@ class PageView(QGraphicsView):
         self._set_layer(_Z_CHUNK, rects)
 
     def set_word_highlights(self, rects: list[dict]):
+        self._word_anim.stop()
+        items = self._layers[_Z_WORD]
+        if len(rects) == 1 and len(items) == 1:
+            old_r = items[0].rect()
+            h = rects[0]
+            new_r = QRectF(h["x0"], h["y0"], h["x1"] - h["x0"], h["y1"] - h["y0"])
+            same_line = (not old_r.isEmpty()
+                         and abs(old_r.center().y() - new_r.center().y())
+                         < max(old_r.height(), new_r.height()) * 0.8)
+            if same_line and old_r != new_r:
+                dark = self._page_theme == "escuro"
+                items[0]._dark_page = dark
+                items[0]._underline = True
+                color = QColor(h.get("color", C["info"]))
+                color.setAlphaF(min(0.34 if dark else 1.0, float(h.get("opacity", 0.35))))
+                items[0].setBrush(QBrush(color))
+                self._word_anim_from = old_r
+                self._word_anim_to = new_r
+                self._word_anim.setStartValue(0.0)
+                self._word_anim.setEndValue(1.0)
+                self._word_anim.start()
+                return
         self._set_layer(_Z_WORD, rects)
 
     # ──────────────────────────────────────────────────────────────
@@ -329,6 +507,8 @@ class PageView(QGraphicsView):
         Só rola quando o grifo sai da faixa confortável da tela — e então o
         leva a ~40% da altura. A versão antiga recentralizava a cada
         palavra, e o texto ficava balançando sem parar."""
+        if self._anchor is not None:     # não rola no meio de uma seleção
+            return
         p = self.mapFromScene(QPointF((h["x0"] + h["x1"]) / 2, (h["y0"] + h["y1"]) / 2))
         vh = self.viewport().height()
         vw = self.viewport().width()
@@ -348,22 +528,27 @@ class PageView(QGraphicsView):
     # Seleção de grifo manual
     # ──────────────────────────────────────────────────────────────
 
-    def set_hl_mode(self, on: bool):
-        self._hl_mode = on
-        self._cancel_selection()
+    def show_selection(self, spans: list[dict]):
+        self._set_layer(_Z_SELECTION, [{**s, "color": "#4A90E2", "opacity": 0.35} for s in spans])
+
+    def flash(self, spans: list[dict]):
+        """Destaque temporário do grifo escolhido no painel."""
+        self.show_selection(spans)
+        QTimer.singleShot(1500, self, lambda: self._anchor is None and self._set_layer(_Z_SELECTION, []))
+
+    def clear_selection(self):
+        self._anchor = None
+        self._selection = None
+        self._set_layer(_Z_SELECTION, [])
+
+    def set_mark_mode(self, on: bool):
+        self.mark_mode = on
+        self.clear_selection()
         self._update_cursor()
 
-    def set_selection_color(self, color: str):
-        self._sel_color = color
-
-    def _cancel_selection(self):
-        if self._sel_item is not None:
-            self._scene.removeItem(self._sel_item)
-            self._sel_item = None
-
     def _update_cursor(self):
-        if self._hl_mode:
-            cur = Qt.CursorShape.CrossCursor
+        if self.mark_mode:
+            cur = Qt.CursorShape.IBeamCursor
         elif self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0:
             cur = Qt.CursorShape.OpenHandCursor
         else:
@@ -420,15 +605,12 @@ class PageView(QGraphicsView):
             self._press = event.position().toPoint()
             self._pan_last = self._press
             self._moved = False
-            if self._hl_mode and self._page >= 0:
-                self._sel_origin = self._pdf_point(self._press)
-                self._cancel_selection()
-                pen = QPen(QColor(self._sel_color), 2, Qt.PenStyle.DashLine)
-                pen.setCosmetic(True)
-                self._sel_item = QGraphicsRectItem(QRectF(self._sel_origin, self._sel_origin))
-                self._sel_item.setPen(pen)
-                self._sel_item.setZValue(_Z_SELECTION)
-                self._scene.addItem(self._sel_item)
+            self.clear_selection()
+            if self._renderer is not None and self._page >= 0:
+                p = self._pdf_point(self._press)
+                # Sobre uma palavra o arrasto seleciona; fora dela, faz pan.
+                if self._renderer.has_word_at(self._page, p.x(), p.y()):
+                    self._anchor = (p.x(), p.y())
             event.accept()
         elif event.button() == Qt.MouseButton.RightButton and self._page >= 0:
             p = self._pdf_point(event.position().toPoint())
@@ -444,10 +626,15 @@ class PageView(QGraphicsView):
         pos = event.position().toPoint()
         if (pos - self._press).manhattanLength() > 5:
             self._moved = True
-        if self._hl_mode:
-            if self._sel_item is not None:
-                cur = self._pdf_point(pos)
-                self._sel_item.setRect(QRectF(self._sel_origin, cur).normalized())
+        if self._anchor is not None:
+            if self._moved:
+                end = self._pdf_point(pos)
+                self._selection = self._renderer.select_text(
+                    self._page, self._anchor, (end.x(), end.y()))
+                spans = self._selection.spans if self._selection else []
+                self._set_layer(_Z_SELECTION, [
+                    {**s, "color": "#4A90E2", "opacity": 0.35} for s in spans])
+                self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
         elif self._moved and self._pan_last is not None:
             d = pos - self._pan_last
             self._pan_last = pos
@@ -462,16 +649,16 @@ class PageView(QGraphicsView):
             super().mouseReleaseEvent(event)
             return
         pos = event.position().toPoint()
-        if self._hl_mode:
-            if self._sel_item is not None:
-                r = QRectF(self._sel_origin, self._pdf_point(pos)).normalized()
-                self._cancel_selection()
-                # Seleção minúscula = clique acidental → ignora.
-                if r.width() >= 5 and r.height() >= 3:
-                    self.selected.emit(r.left(), r.top(), r.right(), r.bottom())
+        if self._moved and self._selection is not None:
+            self._anchor = None    # a marca azul fica até o menu fechar
+            self.selected.emit(self._selection, event.globalPosition().toPoint())
         elif not self._moved and self._page >= 0:
+            self._anchor = None
             p = self._pdf_point(pos)
             self.clicked.emit(p.x(), p.y(), event.globalPosition().toPoint())
+        elif (self._renderer is not None and self._page >= 0
+              and not self._renderer.word_rects(self._page)):
+            self.no_text.emit()
         self._press = None
         self._pan_last = None
         self._update_cursor()

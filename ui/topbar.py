@@ -1,118 +1,310 @@
-"""ui/topbar.py — barra superior: título, página, zoom, modo leitura e slider de páginas."""
+"""
+ui/topbar.py — barra de ferramentas fina em 3 zonas.
+
+    [📚] Título · Cap. 7          ‹ [169] / 393 ›          🔍 ✏ 🔖 Aa │ ⋯ ⛶
+     └ esquerda: contexto          └ centro: navegação      └ direita: ferramentas
+
+Ações menos frequentes (sumário, lido, modo foco, compactar barra,
+sincronização) moram no menu ⋯. Aparência (página, ajuste, zoom, cor)
+mora no popover "Aa".
+"""
 from __future__ import annotations
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+import re
+
+from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtGui import QIntValidator
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMenuBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from config import C
 from ui.icons import icon
-from ui.widgets import ClickSlider
+from ui.widgets import ElidedLabel
+
+_SUFFIX_RE = re.compile(r"([_\-\s]+(ed|v)\d+)+$", re.IGNORECASE)
 
 
-def _tool_button(ic: str, tip: str) -> QPushButton:
+def clean_book_title(filename: str) -> str:
+    """Remove extensão .pdf e sufixos técnicos como _ed2 / _v2."""
+    stem = re.sub(r"\.pdf$", "", filename, flags=re.IGNORECASE).strip()
+    stem = _SUFFIX_RE.sub("", stem).strip()
+    return stem or filename
+
+
+def _tool_button(ic: str, tip: str, checkable: bool = False) -> QPushButton:
     b = QPushButton()
     b.setObjectName("flat")
     b.setIcon(icon(ic, C["text_soft"]))
-    b.setIconSize(QSize(16, 16))
-    b.setFixedSize(32, 30)
+    b.setIconSize(QSize(15, 15))
+    b.setFixedSize(28, 26)
     b.setToolTip(tip)
+    b.setCheckable(checkable)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     return b
 
 
+def _vsep() -> QFrame:
+    s = QFrame()
+    s.setObjectName("vsep")
+    s.setFixedSize(1, 16)
+    return s
+
+
 class TopBar(QFrame):
-    zoom_in = Signal()
-    zoom_out = Signal()
-    toggle_fit = Signal()
+    library_clicked = Signal()
     toggle_reading = Signal()
+    prev_page = Signal()
+    next_page = Signal()
+    search_clicked = Signal()
+    mark_toggled = Signal(bool)
     page_committed = Signal(int)   # número da página, base 1
+    appearance_clicked = Signal()
+    toc_clicked = Signal()
+    highlights_clicked = Signal()
+    finished_clicked = Signal()
+    focus_clicked = Signal()
+    auto_collapse_toggled = Signal(bool)
+    sync_login_clicked = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("topbar")
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
+        self._book_open = False
+        self._finished = False
+        self._focus_active = False
+        self._auto_collapse = True
+
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(10, 4, 10, 4)
         outer.setSpacing(0)
 
-        bar = QFrame()
-        bar.setObjectName("accentBar")
-        bar.setFixedHeight(2)
-        outer.addWidget(bar)
-
-        row = QHBoxLayout()
-        row.setContentsMargins(18, 8, 14, 6)
-        row.setSpacing(6)
-        outer.addLayout(row)
-
-        self._title = QLabel("Nenhum livro aberto")
+        # ── Zona esquerda: biblioteca · título · capítulo ──
+        left = QWidget()
+        ll = QHBoxLayout(left)
+        ll.setContentsMargins(0, 0, 12, 0)
+        ll.setSpacing(6)
+        self._btn_library = _tool_button("book", "Biblioteca  (Ctrl+B)")
+        self._btn_library.clicked.connect(self.library_clicked)
+        ll.addWidget(self._btn_library)
+        ll.addWidget(_vsep())
+        self._title = ElidedLabel("Nenhum livro aberto")
         self._title.setObjectName("bookTitle")
-        row.addWidget(self._title, 1)
+        ll.addWidget(self._title, 0)
+        self._chapter = ElidedLabel("")
+        self._chapter.setObjectName("muted")
+        self._chapter.hide()
+        ll.addWidget(self._chapter, 1)
 
-        self._btn_out = _tool_button("minus", "Diminuir zoom  (−)")
-        self._btn_out.clicked.connect(self.zoom_out)
-        self._zoom_lbl = QLabel("100%")
-        self._zoom_lbl.setObjectName("muted")
-        self._zoom_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._zoom_lbl.setFixedWidth(46)
-        self._btn_in = _tool_button("plus", "Aumentar zoom  (+)")
-        self._btn_in.clicked.connect(self.zoom_in)
+        # ── Zona central: navegação de página ────────────
+        center = QWidget()
+        cl = QHBoxLayout(center)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(2)
+        self._btn_prev = _tool_button("chev_left", "Página anterior  (Ctrl+←)")
+        self._btn_prev.clicked.connect(self.prev_page)
+        self._page_edit = QLineEdit()
+        self._page_edit.setObjectName("pageEdit")
+        self._page_edit.setFixedWidth(46)
+        self._page_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._page_edit.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        self._page_edit.setToolTip("Ir para a página  (digite e tecle Enter)")
+        self._validator = QIntValidator(1, 1, self)
+        self._page_edit.setValidator(self._validator)
+        self._page_edit.setEnabled(False)
+        self._page_edit.returnPressed.connect(self._commit_page)
+        self._page_edit.editingFinished.connect(self._restore_page_text)
+        self._page_total = QLabel("/ –")
+        self._page_total.setObjectName("muted")
+        self._page_total.setMinimumWidth(34)
+        self._btn_next = _tool_button("chev_right", "Próxima página  (Ctrl+→)")
+        self._btn_next.clicked.connect(self.next_page)
+        self._page = 0
+        for w in (self._btn_prev, self._page_edit, self._page_total, self._btn_next):
+            cl.addWidget(w)
 
-        self._fit_btn = QPushButton("LARGURA")
-        self._fit_btn.setObjectName("flat")
-        self._fit_btn.setToolTip("Alternar ajuste: largura ⇄ página inteira")
-        self._fit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._fit_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self._fit_btn.clicked.connect(self.toggle_fit)
+        # ── Zona direita: ferramentas essenciais · Aa · ⋯ · ⛶ ──
+        right = QWidget()
+        rl = QHBoxLayout(right)
+        rl.setContentsMargins(12, 0, 0, 0)
+        rl.setSpacing(2)
+        rl.addStretch(1)
 
-        self._reading_btn = _tool_button("expand", "Modo leitura  (Tab)")
-        self._reading_btn.setCheckable(True)
+        self._focus_lbl = QLabel("")
+        self._focus_lbl.setStyleSheet(f"color: {C['success']}; font-weight: 600;")
+        self._focus_lbl.hide()
+        rl.addWidget(self._focus_lbl)
+
+        self._btn_search = _tool_button("search", "Buscar no documento  (Ctrl+F)")
+        self._btn_search.clicked.connect(self.search_clicked)
+        self.mark_button = _tool_button(
+            "pencil",
+            "Modo grifar: selecione para grifar na cor atual  (Ctrl+H liga/desliga, Esc sai)",
+            checkable=True,
+        )
+        self.mark_button.toggled.connect(self._on_mark_toggled)
+        self.highlights_button = _tool_button("bookmark", "Grifos e notas")
+        self.highlights_button.clicked.connect(self.highlights_clicked)
+
+        self.appearance_button = QPushButton("Aa")
+        self.appearance_button.setObjectName("flat")
+        self.appearance_button.setFixedHeight(26)
+        self.appearance_button.setStyleSheet("font-weight: 600; padding: 0 7px;")
+        self.appearance_button.setToolTip("Aparência (tema da página, ajuste, zoom, cor)")
+        self.appearance_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.appearance_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.appearance_button.clicked.connect(self.appearance_clicked)
+
+        self._more_btn = _tool_button("more", "Mais opções")
+        self._more_btn.clicked.connect(self._open_more_menu)
+        # Alias para manter compatibilidade de ancoragem do TocPopup.
+        self.toc_button = self._more_btn
+
+        self._reading_btn = _tool_button("expand", "Modo leitura  (Tab)", checkable=True)
         self._reading_btn.clicked.connect(self.toggle_reading)
 
-        self._page_lbl = QLabel("")
-        self._page_lbl.setObjectName("pageLabel")
+        for w in (self._btn_search, self.mark_button, self.highlights_button,
+                  self.appearance_button):
+            rl.addWidget(w)
+        rl.addSpacing(4)
+        rl.addWidget(_vsep())
+        rl.addSpacing(4)
+        rl.addWidget(self._more_btn)
+        rl.addWidget(self._reading_btn)
 
-        for w in (self._btn_out, self._zoom_lbl, self._btn_in, self._fit_btn,
-                  self._reading_btn):
-            row.addWidget(w)
-        row.addSpacing(10)
-        row.addWidget(self._page_lbl)
+        # Três zonas balanceadas: esquerda e direita dividem igualmente o espaço,
+        # mantendo a navegação de página realmente centralizada.
+        outer.addWidget(left, 1)
+        outer.addWidget(center, 0)
+        outer.addWidget(right, 1)
 
-        self._slider = ClickSlider()
-        self._slider.setRange(1, 1)
-        self._slider.setEnabled(False)
-        self._slider.committed.connect(self.page_committed)
-        slider_row = QHBoxLayout()
-        slider_row.setContentsMargins(18, 0, 18, 8)
-        slider_row.addWidget(self._slider)
-        outer.addLayout(slider_row)
+        self.set_book_open(False)
+
+    # — internos ——————————————————————————————————————————
+    def _commit_page(self):
+        text = self._page_edit.text().strip()
+        if text.isdigit():
+            self._page_edit.clearFocus()
+            self.page_committed.emit(int(text))
+
+    def _restore_page_text(self):
+        self._page_edit.setText(str(self._page) if self._page else "")
+
+    def _open_more_menu(self):
+        menu = QMenu(self)
+        act_toc = menu.addAction("Sumário…")
+        act_toc.setEnabled(self._book_open)
+        act_toc.triggered.connect(self.toc_clicked)
+
+        act_fin = menu.addAction(
+            "Marcado como lido" if self._finished else "Marcar como lido")
+        act_fin.setCheckable(True)
+        act_fin.setChecked(self._finished)
+        act_fin.setEnabled(self._book_open)
+        act_fin.triggered.connect(self.finished_clicked)
+
+        act_focus = menu.addAction(
+            "Cancelar modo foco  (Ctrl+Shift+F)" if self._focus_active
+            else "Modo foco…  (Ctrl+Shift+F)")
+        act_focus.triggered.connect(self.focus_clicked)
+
+        menu.addSeparator()
+        auto = menu.addAction("Compactar a barra de reprodução ao ler")
+        auto.setCheckable(True)
+        auto.setChecked(self._auto_collapse)
+        auto.triggered.connect(self._on_auto_collapse)
+
+        menu.addAction("Sincronização…  (Ctrl+L)").triggered.connect(self.sync_login_clicked)
+
+        pos = self._more_btn.mapToGlobal(
+            QPoint(self._more_btn.width() - menu.sizeHint().width(),
+                   self._more_btn.height() + 2))
+        menu.exec(pos)
+
+    def _on_auto_collapse(self, on: bool):
+        self._auto_collapse = on
+        self.auto_collapse_toggled.emit(on)
+
+    def _on_mark_toggled(self, on: bool):
+        self.mark_button.setIcon(icon("pencil", C["accent_text"] if on else C["text_soft"]))
+        self.mark_toggled.emit(on)
 
     # — API ——————————————————————————————————————————————
     def set_title(self, text: str):
-        self._title.setText(text)
+        self._title.setText(clean_book_title(text))
+
+    def set_chapter(self, text: str):
+        if text:
+            self._chapter.setText(f"·  {text}")
+            self._chapter.show()
+        else:
+            self._chapter.setText("")
+            self._chapter.hide()
 
     def set_page(self, page_1based: int, total: int):
-        self._page_lbl.setText(f"PÁG. {page_1based} / {total}" if total else "")
-        if not self._slider.isSliderDown():
-            self._slider.blockSignals(True)
-            self._slider.setValue(page_1based)
-            self._slider.blockSignals(False)
+        self._page = page_1based if total else 0
+        self._page_total.setText(f"/ {total}" if total else "/ –")
+        if not self._page_edit.hasFocus():
+            self._page_edit.setText(str(page_1based) if total else "")
 
     def clear_page(self):
-        self._page_lbl.setText("")
-        self._slider.setEnabled(False)
+        self._page = 0
+        self._page_edit.clear()
+        self._page_edit.setEnabled(False)
+        self._page_total.setText("/ –")
 
     def set_page_range(self, total: int):
-        self._slider.setEnabled(total > 1)
-        self._slider.setRange(1, max(1, total))
+        self._validator.setRange(1, max(1, total))
+        self._page_edit.setEnabled(total > 0)
 
-    def set_zoom_text(self, zoom: float):
-        self._zoom_lbl.setText(f"{int(round(zoom * 100))}%")
+    def set_book_open(self, is_open: bool):
+        self._book_open = is_open
+        self.highlights_button.setEnabled(is_open)
+        if not is_open:
+            self.set_chapter("")
 
-    def set_fit_text(self, mode: str):
-        self._fit_btn.setText("LARGURA" if mode == "largura" else "PÁGINA")
+    def set_finished(self, finished: bool):
+        self._finished = finished
+
+    def set_focus_active(self, active: bool):
+        self._focus_active = active
+        if not active:
+            self.set_focus_text("")
+
+    def set_focus_text(self, text: str):
+        self._focus_lbl.setText(text)
+        self._focus_lbl.setVisible(bool(text))
+
+    def set_highlight_color(self, color_hex: str):
+        self.highlights_button.setIcon(icon("bookmark", color_hex))
+
+    def set_auto_collapse(self, on: bool):
+        self._auto_collapse = on
 
     def set_reading_active(self, active: bool):
         self._reading_btn.setChecked(active)
         self._reading_btn.setIcon(
-            icon("expand", C["red_text"] if active else C["text_soft"]))
+            icon("expand", C["accent_text"] if active else C["text_soft"]))
+
+
+class TopChrome(QWidget):
+    """Menu + barra de ferramentas, empilhados."""
+
+    def __init__(self, menubar: QMenuBar, topbar: TopBar, parent=None):
+        super().__init__(parent)
+        self.setObjectName("chrome")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(menubar)
+        lay.addWidget(topbar)

@@ -24,9 +24,14 @@ history.json
 library.json
 highlights.json
 prefs.json
+aplicar_fase2.py
 *.json.tmp
 *.json.corrupted
+sync_session.json
+book_keys.json
 .window_geometry
+.covers/
+*.bak
 
 # Testes e lint
 .pytest_cache/
@@ -38,3 +43,6 @@ htmlcov/
 # Editores
 .vscode/
 .idea/
+
+# Documentação local / propostas
+docs/

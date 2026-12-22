@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QEvent,
     QRectF,
     QSize,
     Qt,
@@ -47,6 +48,9 @@ class SideDock(QWidget):
         if self._vertical:
             # Aberta, a altura vem do sizeHint (acompanha a barra de dentro).
             self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            # Se a barra de dentro mudar de altura (menu + toolbar montados
+            # depois do estilo), o dock precisa recalcular o sizeHint.
+            inner.installEventFilter(self)
         else:
             self.setFixedWidth(self._natural())
 
@@ -118,6 +122,13 @@ class SideDock(QWidget):
             self.setMaximumHeight(_QWIDGETSIZE_MAX)
             self.updateGeometry()
 
+    def eventFilter(self, obj, event):
+        if (obj is self._inner and self._vertical and self._open
+                and event.type() == QEvent.Type.LayoutRequest
+                and self._anim.state() != QVariantAnimation.State.Running):
+            self.updateGeometry()
+        return super().eventFilter(obj, event)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         full = self._natural()
@@ -181,7 +192,7 @@ class EdgeHandle(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(C["red"] if self._hover else C["border_soft"]))
+        p.setBrush(QColor(C["accent"] if self._hover else C["border_soft"]))
         cx, cy = self.width() / 2, self.height() / 2
         if self._horizontal:
             w = max(0, min(64, self.width() - 24))

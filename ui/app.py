@@ -2,13 +2,18 @@
 ui/app.py — janela principal (PySide6).
 
 Layout:
-  ┌──────────┬─────────────────────────┬──────────┐
-  │ SIDEBAR  │ TOPO (título, zoom)     │  PAINEL  │
-  │ biblioteca│ ───────────────────────│ ajustes  │
-  │          │   PÁGINA (PageView)     │ (rolável)│
-  │          │ ───────────────────────│          │
-  │          │   TRANSPORTE            │          │
-  └──────────┴─────────────────────────┴──────────┘
+  ┌───────────────────────────────────────────────┐
+  │ TOPO: biblioteca · título · página · zoom ·   │
+  │       busca · grifar · sumário · grifos ·     │
+  │       lido · foco · mais                      │
+  │ ──────────────────────────────────────────── │
+  │              PÁGINA (PageView)                │
+  │ ──────────────────────────────────────────── │
+  │ TRANSPORTE: play · linha do tempo · voz/vel.  │
+  └───────────────────────────────────────────────┘
+
+A área central é um QStackedWidget: página 0 = leitor (layout acima),
+página 1 = LibraryView (grade de capas, Ctrl+B), usada para escolher o livro.
 
 Regra: lógica de negócio fica em core/ e data/. Este arquivo orquestra a UI e
 chama os módulos, usando mixins (um por assunto, como antes).
@@ -29,11 +34,11 @@ from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
-    QHBoxLayout,
     QLineEdit,
     QMainWindow,
     QMessageBox,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -43,12 +48,16 @@ import data.history as hist
 import data.library as lib
 import data.prefs as prefs
 from config import (
+    DEFAULT_FIT_MODE,
     DEFAULT_HIGHLIGHT_LABEL,
+    DEFAULT_PAGE_THEME,
     DEFAULT_SPEED,
     DEFAULT_VOICE,
     DEFAULT_VOLUME,
+    FIT_MODES,
     GEOMETRY_FILE,
     HIGHLIGHT_COLORS,
+    PAGE_THEMES,
     SPEEDS,
     VOICES,
 )
@@ -56,16 +65,18 @@ from core.duration import BookTimeline
 from core.generation import GenerationGuard
 from core.pdf_renderer import PDFOpenError, PDFRenderer
 from core.player import Player
+from ui.appearance_popup import AppearancePopup
 from ui.collapsible import EdgeHandle, SideDock
 from ui.dict_popup import DictPopupMixin
 from ui.focus_dialog import FocusMixin
 from ui.highlights_mixin import HighlightsMixin
+from ui.highlights_popup import HighlightsPopup
+from ui.library_view import LibraryView, entries_from_library
 from ui.page_view import PageView
 from ui.reading import ReadingMixin
-from ui.right_panel import RightPanel
 from ui.search import SearchBar, SearchMixin
-from ui.sidebar import Sidebar
-from ui.toc_window import TocMixin
+from ui.sync_mixin import SyncMixin
+from ui.toc_window import TocMixin, TocPopup
 from ui.topbar import TopBar
 from ui.transport import TransportBar
 from ui.widgets import ask_yes_no
@@ -83,7 +94,7 @@ AUTO_COLLAPSE_MS = 1800
 
 
 class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
-          TocMixin, FocusMixin, QMainWindow):
+          TocMixin, FocusMixin, SyncMixin, QMainWindow):
     # Threads de fundo → interface
     sig_show_page = Signal(int)
     sig_follow = Signal()
@@ -93,6 +104,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_dict = Signal(str, object, object)
     sig_lib_changed = Signal()
     sig_search_done = Signal(int, list)
+    sig_remote_progress = Signal(str, int, int)
 
     # ──────────────────────────────────────────────────────────────
     # INIT
@@ -118,14 +130,17 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_highlight_label = p.get("highlight_color_label") or DEFAULT_HIGHLIGHT_LABEL
         if self._pref_highlight_label not in HIGHLIGHT_COLORS:
             self._pref_highlight_label = DEFAULT_HIGHLIGHT_LABEL
+        self._pref_reading_hl_label = p.get("reading_highlight_color_label") or "🔵 Ciano"
+        if self._pref_reading_hl_label not in HIGHLIGHT_COLORS:
+            self._pref_reading_hl_label = "🔵 Ciano"
         zoom = p.get(_ZOOM_PREF)
         self._pref_zoom = 1.0 if zoom is None else max(1.0, min(5.0, float(zoom)))
         autoscroll = p.get("autoscroll")
         self._pref_autoscroll = True if autoscroll is None else bool(autoscroll)
         fit = p.get("fit_mode")
-        self._pref_fit_mode = fit if fit in ("largura", "pagina") else "largura"
-        sections = p.get("panel_sections")
-        self._pref_panel_sections = sections if isinstance(sections, dict) else {}
+        self._pref_fit_mode = fit if fit in FIT_MODES else DEFAULT_FIT_MODE
+        theme = p.get("page_theme")
+        self._pref_page_theme = theme if theme in PAGE_THEMES else DEFAULT_PAGE_THEME
         self._reading_mode = bool(p.get("reading_mode"))
         auto_collapse = p.get("auto_collapse")
         self._pref_auto_collapse = True if auto_collapse is None else bool(auto_collapse)
@@ -160,8 +175,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pending_focus_y: float | None = None
         self._open_token = 0
         self._alive = True                  # False após o fechamento — impede callbacks órfãos
-        self._hl_mode = False
         self._highlight_color_hex = HIGHLIGHT_COLORS[self._pref_highlight_label]
+        self._reading_highlight_color_hex = HIGHLIGHT_COLORS[self._pref_reading_hl_label]
         self._dict_popup = None
 
         self.player.volume = self._pref_volume
@@ -176,9 +191,11 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
         self._build()
         self._connect()
+        self._init_sync()
         self._apply_reading_mode()
         self._setup_shortcuts()
         self._refresh_lib()
+        self._show_library()        # o app abre na biblioteca
 
         # Relógio da janela: cronômetro da sessão e barra de tempo.
         self._clock = QTimer(self)
@@ -201,22 +218,30 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         root = QWidget()
         root.setObjectName("root")
         root.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setCentralWidget(root)
-        row = QHBoxLayout(root)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
+        # Página 0 = leitor, página 1 = biblioteca (grade de capas).
+        self.library_view = LibraryView()
+        self.stack = QStackedWidget()
+        self.stack.addWidget(root)
+        self.stack.addWidget(self.library_view)
+        self.setCentralWidget(self.stack)
 
-        self.sidebar = Sidebar()
-        center = QWidget()
-        col = QVBoxLayout(center)
+        col = QVBoxLayout(root)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
         self.topbar = TopBar()
+        self.topbar.set_auto_collapse(self._pref_auto_collapse)
+        self.topbar.set_highlight_color(self._highlight_color_hex)
         self.search_bar = SearchBar()
         self.view = PageView()
-        self.view.restore(self._pref_zoom, self._pref_fit_mode)
-        self.transport = TransportBar(self._autoscroll_enabled)
-        # A barra superior também fica num dock (anima a altura).
+        self.view.restore(self._pref_zoom, self._pref_fit_mode, self._pref_page_theme)
+        self.transport = TransportBar(
+            self._autoscroll_enabled,
+            self._pref_voice_name,
+            self._pref_speed_label,
+            self._pref_volume,
+        )
+        # A barra superior fica num dock (anima a altura) para sair de cena no
+        # modo leitura; a faixa de borda só aparece com ela recolhida.
         self.top_dock = SideDock(self.topbar, "top")
         self.top_handle = EdgeHandle("Mostrar barra superior", "horizontal")
         self.top_handle.hide()
@@ -225,29 +250,17 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         col.addWidget(self.search_bar)
         col.addWidget(self.view, 1)
         col.addWidget(self.transport)
-        self.right_panel = RightPanel(
-            self._pref_voice_name, self._pref_speed_label, self._pref_volume,
-            self._pref_highlight_label, self._pref_panel_sections,
-            auto_collapse=self._pref_auto_collapse)
 
-        # Os painéis ficam dentro de "docks" que animam a largura. As faixas de
-        # borda só aparecem com o painel recolhido e servem para reabri-lo.
-        self.left_dock = SideDock(self.sidebar, "left")
-        self.right_dock = SideDock(self.right_panel, "right")
-        self.left_handle = EdgeHandle("Mostrar biblioteca")
-        self.right_handle = EdgeHandle("Mostrar ajustes")
-        self.left_handle.hide()
-        self.right_handle.hide()
-
-        row.addWidget(self.left_handle)
-        row.addWidget(self.left_dock)
-        row.addWidget(center, 1)
-        row.addWidget(self.right_dock)
-        row.addWidget(self.right_handle)
-
-        self.view.set_selection_color(self._highlight_color_hex)
-        self.topbar.set_zoom_text(self.view.zoom)
-        self.topbar.set_fit_text(self.view.fit_mode)
+        # Popups ancorados aos botões da barra superior.
+        self.toc_popup = TocPopup(self)
+        self.hl_panel = HighlightsPopup(self._pref_highlight_label, self)
+        self.appearance_popup = AppearancePopup(
+            self.view.page_theme,
+            self.view.fit_mode,
+            self.view.zoom,
+            self._pref_reading_hl_label,
+            self,
+        )
 
     def _connect(self):
         # Threads de fundo → UI
@@ -259,25 +272,39 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_dict.connect(self._show_dict_popup)
         self.sig_search_done.connect(self._on_search_done)
         self.sig_lib_changed.connect(self._on_lib_changed)
+        self.sig_remote_progress.connect(self._on_remote_progress)
 
-        # Biblioteca
-        self.sidebar.open_clicked.connect(self._open_file)
-        self.sidebar.book_selected.connect(self._load_book)
-        self.sidebar.book_removed.connect(self._remove_book)
-        self.sidebar.tab_changed.connect(self._refresh_lib)
+        # Biblioteca (tela em grade)
+        self.library_view.book_selected.connect(self._on_library_pick)
+        self.library_view.open_file_requested.connect(self._open_file)
+        self.library_view.remove_requested.connect(self._remove_book)
+        self.library_view.back_requested.connect(self._show_reader)
+        self.library_view.files_dropped.connect(self._on_files_dropped)
+        self.topbar.library_clicked.connect(self._show_library)
 
         # Topo
-        self.topbar.zoom_in.connect(self.view.zoom_in)
-        self.topbar.zoom_out.connect(self.view.zoom_out)
-        self.topbar.toggle_fit.connect(self._toggle_fit)
+        self.topbar.appearance_clicked.connect(self._show_appearance_popup)
         self.topbar.toggle_reading.connect(self._toggle_reading_mode)
         self.topbar.page_committed.connect(self._on_page_seek)
+        self.topbar.search_clicked.connect(self._open_search)
+        self.topbar.mark_toggled.connect(self.view.set_mark_mode)
+
+        # Popover Aa (aparência)
+        ap = self.appearance_popup
+        ap.page_theme_selected.connect(self._set_page_theme)
+        ap.fit_mode_selected.connect(self._set_fit_mode)
+        ap.zoom_in.connect(self.view.zoom_in)
+        ap.zoom_out.connect(self.view.zoom_out)
+        ap.zoom_reset.connect(self._zoom_reset)
+        ap.color_changed.connect(self._on_reading_color_changed)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
-        self.view.clicked.connect(self._on_word_click)
+        self.view.clicked.connect(self._on_page_click)
         self.view.right_clicked.connect(self._on_right_click)
         self.view.selected.connect(self._on_selection)
+        self.view.no_text.connect(lambda: self.transport.show_status(
+            "Este PDF não contém texto selecionável (precisa de OCR)", True))
         self.view.page_step.connect(self._on_page_step)
 
         # Busca
@@ -293,27 +320,30 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.transport.next_page.connect(self._next_page)
         self.transport.autoscroll_toggled.connect(self._on_autoscroll_toggled)
         self.transport.seek_fraction.connect(self._on_time_seek)
+        self.transport.voice_changed.connect(self._on_voice_changed)
+        self.transport.speed_changed.connect(self._on_speed_changed)
+        self.transport.volume_changed.connect(self._on_volume_changed)
 
-        # Painel de ajustes
-        rp = self.right_panel
-        rp.voice_changed.connect(self._on_voice_changed)
-        rp.speed_changed.connect(self._on_speed_changed)
-        rp.volume_changed.connect(self._on_volume_changed)
-        rp.color_changed.connect(self._on_color_changed)
-        rp.select_toggled.connect(self._set_hl_mode)
-        rp.clear_clicked.connect(self._clear_page_highlights)
-        rp.export_clicked.connect(self._export_highlights)
-        rp.finished_clicked.connect(self._toggle_finished)
-        rp.toc_clicked.connect(self._show_toc)
-        rp.focus_clicked.connect(self._open_focus_dialog)
-        rp.section_toggled.connect(self._on_section_toggle)
-        rp.auto_collapse_toggled.connect(self._on_auto_collapse_toggled)
+        # Barra superior: sumário, grifos, lido, foco, opções
+        tb = self.topbar
+        tb.toc_clicked.connect(self._show_toc)
+        tb.highlights_clicked.connect(self._show_highlights_panel)
+        tb.finished_clicked.connect(self._toggle_finished)
+        tb.focus_clicked.connect(self._open_focus_dialog)
+        tb.auto_collapse_toggled.connect(self._on_auto_collapse_toggled)
+        tb.sync_login_clicked.connect(self._sync_login)
 
-        # Modo foco automático
-        self.left_handle.activated.connect(
-            lambda: self._reveal_dock(self.left_dock, self.left_handle))
-        self.right_handle.activated.connect(
-            lambda: self._reveal_dock(self.right_dock, self.right_handle))
+        # Sumário e grifos (popups)
+        self.toc_popup.page_chosen.connect(self._goto_page_from_toc)
+        hp = self.hl_panel
+        hp.color_changed.connect(self._on_color_changed)
+        hp.clear_clicked.connect(self._clear_book_highlights)
+        hp.highlight_activated.connect(self._go_to_highlight)
+        hp.filter_changed.connect(self._refresh_highlight_list)
+        hp.undo_clicked.connect(self._undo_highlight)
+        hp.export_clicked.connect(self._export_highlights)
+
+        # Modo leitura / recolhimento automático
         self.top_handle.activated.connect(
             lambda: self._reveal_dock(self.top_dock, self.top_handle))
         self.transport.reveal_requested.connect(self._reveal_transport)
@@ -324,15 +354,25 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     # ──────────────────────────────────────────────────────────────
 
     def _setup_shortcuts(self):
-        def sc(seq, fn):
-            QShortcut(QKeySequence(seq), self, activated=fn)
+        # Atalhos do leitor ficam desligados na tela de biblioteca (ver
+        # _apply_page_shortcuts): lá as setas, o Tab etc. pertencem à grade.
+        self._reader_shortcuts: list[QShortcut] = []
+
+        def sc(seq, fn, reader_only=True):
+            s = QShortcut(QKeySequence(seq), self, activated=fn)
+            if reader_only:
+                self._reader_shortcuts.append(s)
 
         sc("Ctrl+F", self._open_search)
-        sc("Ctrl+O", self._open_file)
+        sc("Ctrl+Z", self._undo_highlight)
+        sc("Ctrl+H", self.topbar.mark_button.toggle)
+        sc("Ctrl+O", self._open_file, reader_only=False)
         sc("Ctrl+0", self._zoom_reset)
         sc("Ctrl+Shift+F", self._open_focus_dialog)
+        sc("Ctrl+L", self._sync_login, reader_only=False)
+        sc("Ctrl+B", self._toggle_library, reader_only=False)
         sc("Tab", self._on_tab)
-        sc("Esc", self._on_escape)
+        sc("Esc", self._on_escape, reader_only=False)
 
         # Setas precisam de ApplicationShortcut para funcionar mesmo quando
         # um widget filho (slider, lista, painel lateral) tem o foco e
@@ -357,10 +397,14 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             _sh = QShortcut(QKeySequence(_seq), self)
             _sh.setContext(Qt.ShortcutContext.ApplicationShortcut)
             _sh.activated.connect(_fn)
+            self._reader_shortcuts.append(_sh)
 
     def keyPressEvent(self, event):
         """Teclas de leitura. Chegam aqui so quando nenhum campo de texto as
         consumiu — entao digitar na busca nao pula frases nem muda o zoom."""
+        if self._library_visible():
+            super().keyPressEvent(event)
+            return
         key = event.key()
         ctrl = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier)
         if key == Qt.Key.Key_Space and not ctrl:
@@ -382,8 +426,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._toggle_reading_mode()
 
     def _on_escape(self):
-        if self.search_bar.isVisible():
+        if self._library_visible():
+            if self.current_path:
+                self._show_reader()
+        elif self.search_bar.isVisible():
             self._close_search()
+        elif self.topbar.mark_button.isChecked():
+            self.topbar.mark_button.setChecked(False)
 
     # ──────────────────────────────────────────────────────────────
     # PREFERÊNCIAS / AJUSTES
@@ -393,6 +442,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_voice_name = name
         self._voice = VOICES[name]
         prefs.set_value("voice", name)
+        self.transport.set_voice(name)
         # O ritmo aprendido era o da voz anterior; recomeça do padrão.
         if self._timeline is not None:
             self._timeline.reset_calibration()
@@ -401,6 +451,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_speed_label = label
         self._speed = SPEEDS[label]
         prefs.set_value("speed", label)
+        self.transport.set_speed(label)
         # A duração estimada do livro depende da velocidade escolhida.
         if self._timeline is not None:
             self._timeline.speed_pct = self._speed
@@ -408,39 +459,89 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _on_volume_changed(self, volume: float):
         self.player.volume = volume
+        self.transport.set_volume(volume)
         self._volume_save.start()
 
     def _on_color_changed(self, label: str):
         self._pref_highlight_label = label
         self._highlight_color_hex = HIGHLIGHT_COLORS[label]
-        self.view.set_selection_color(self._highlight_color_hex)
         prefs.set_value("highlight_color_label", label)
+        self.topbar.set_highlight_color(self._highlight_color_hex)
+        self.hl_panel.set_color_label(label)
 
-    def _on_section_toggle(self, title: str, open_: bool):
-        state = dict(self._pref_panel_sections)
-        state[title] = open_
-        self._pref_panel_sections = state
-        prefs.set_value("panel_sections", state)
+    def _on_reading_color_changed(self, label: str):
+        self._pref_reading_hl_label = label
+        self._reading_highlight_color_hex = HIGHLIGHT_COLORS[label]
+        prefs.set_value("reading_highlight_color_label", label)
+        self.appearance_popup.set_color_label(label)
+        # Atualiza imediatamente o trecho/palavra já pintados na tela.
+        if self._ephemeral_highlights:
+            self._ephemeral_highlights = [
+                {**r, "color": self._reading_highlight_color_hex}
+                for r in self._ephemeral_highlights
+            ]
+            self.view.set_chunk_highlights(self._ephemeral_highlights)
+        if self._word_highlights:
+            self._word_highlights = [
+                {**r, "color": self._reading_highlight_color_hex}
+                for r in self._word_highlights
+            ]
+            self.view.set_word_highlights(self._word_highlights)
+
+    def _show_appearance_popup(self):
+        self.appearance_popup.set_page_theme(self.view.page_theme)
+        self.appearance_popup.set_fit_mode(self.view.fit_mode)
+        self.appearance_popup.set_zoom_text(self.view.zoom)
+        self.appearance_popup.set_color_label(self._pref_reading_hl_label)
+        self.appearance_popup.popup_below(self.topbar.appearance_button)
+
+    def _show_highlights_panel(self):
+        self.hl_panel.set_color_label(self._pref_highlight_label)
+        self._refresh_highlight_list()
+        self.hl_panel.popup_below(self.topbar.highlights_button)
+
+    # Ganchos do modo foco (ui/focus_dialog.py): o estado aparece na barra superior.
+    def _ui_focus_active(self, active: bool):
+        self.topbar.set_focus_active(active)
+
+    def _set_focus_text(self, text: str):
+        self.topbar.set_focus_text(text)
 
     # ──────────────────────────────────────────────────────────────
     # VISUALIZADOR (zoom, modo leitura, página)
     # ──────────────────────────────────────────────────────────────
 
     def _on_zoom_changed(self, zoom: float):
-        self.topbar.set_zoom_text(zoom)
+        self.appearance_popup.set_zoom_text(zoom)
         prefs.set_value(_ZOOM_PREF, zoom)
 
     def _zoom_reset(self):
         self.view.reset_view()
-        self.topbar.set_zoom_text(self.view.zoom)
+        self.appearance_popup.set_zoom_text(self.view.zoom)
         prefs.set_value(_ZOOM_PREF, self.view.zoom)
 
-    def _toggle_fit(self):
-        mode = "pagina" if self.view.fit_mode == "largura" else "largura"
+    def _set_fit_mode(self, mode: str):
+        if mode not in FIT_MODES:
+            mode = DEFAULT_FIT_MODE
         self.view.set_fit_mode(mode)
         prefs.set_value("fit_mode", mode)
-        self.topbar.set_fit_text(mode)
+        self.appearance_popup.set_fit_mode(mode)
         self._on_zoom_changed(self.view.zoom)
+
+    def _set_page_theme(self, theme: str):
+        if theme not in PAGE_THEMES:
+            theme = DEFAULT_PAGE_THEME
+        self.view.set_page_theme(theme)
+        prefs.set_value("page_theme", theme)
+        self.appearance_popup.set_page_theme(theme)
+
+    def _toggle_fit(self):
+        cur = self.view.fit_mode if self.view.fit_mode in FIT_MODES else DEFAULT_FIT_MODE
+        self._set_fit_mode(FIT_MODES[(FIT_MODES.index(cur) + 1) % len(FIT_MODES)])
+
+    def _toggle_page_theme(self):
+        cur = self.view.page_theme if self.view.page_theme in PAGE_THEMES else DEFAULT_PAGE_THEME
+        self._set_page_theme(PAGE_THEMES[(PAGE_THEMES.index(cur) + 1) % len(PAGE_THEMES)])
 
     def _toggle_reading_mode(self):
         """Esconde/mostra os painéis laterais — a página ganha toda a largura."""
@@ -449,33 +550,22 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._apply_reading_mode(animate=True)
 
     def _apply_reading_mode(self, animate: bool = False):
-        """Modo leitura manual (Tab): painéis fora de cena, sem faixas de borda.
+        """Modo leitura manual (Tab): a barra superior sai de cena e a página
+        ganha a altura toda; encostar o mouse na borda de cima a traz de volta.
         É independente do recolhimento automático, que é temporário."""
         self._collapse_timer.stop()
-        for dock, handle in self._side_docks():
-            dock.set_open(not self._reading_mode, animate)
-            handle.hide()
-        # A barra superior tem o botão do modo leitura: nunca some por aqui.
-        self.top_dock.set_open(True, animate)
-        self.top_handle.hide()
+        self.top_dock.set_open(not self._reading_mode, animate)
+        self.top_handle.setVisible(self._reading_mode)
         self.transport.set_compact(False, animate)
         self.topbar.set_reading_active(self._reading_mode)
 
     # ──────────────────────────────────────────────────────────────
-    # MODO FOCO AUTOMÁTICO (barras recolhem sozinhas durante a leitura)
+    # RECOLHIMENTO AUTOMÁTICO (barras encolhem sozinhas durante a leitura)
     # ──────────────────────────────────────────────────────────────
 
-    def _side_docks(self):
-        return ((self.left_dock, self.left_handle),
-                (self.right_dock, self.right_handle))
-
-    def _docks(self):
-        """Tudo o que recolhe por completo: laterais + barra superior."""
-        return self._side_docks() + ((self.top_dock, self.top_handle),)
-
     def _auto_collapse_allowed(self) -> bool:
-        return (self._pref_auto_collapse and not self._reading_mode
-                and self.renderer is not None)
+        return ((self._pref_auto_collapse or self._reading_mode)
+                and self.renderer is not None and not self._library_visible())
 
     def _schedule_auto_collapse(self):
         """Agenda o recolhimento. Reiniciar o timer é barato e idempotente."""
@@ -494,18 +584,17 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
             self._collapse_timer.start()
             return
-        # Cada barra decide por si: a que está sob o mouse (a pessoa está
-        # usando) fica; quando o mouse voltar ao PDF, o evento de entrada
-        # agenda de novo.
-        for dock, handle in self._docks():
-            if dock.is_open() and not (dock.isVisible() and self._cursor_over(dock)):
-                dock.set_open(False)
-                handle.show()
-        if not self._cursor_over(self.transport):
+        # No modo leitura, a barra superior que foi reaberta pela borda volta a
+        # sumir quando o mouse retorna ao PDF.
+        if (self._reading_mode and self.top_dock.is_open()
+                and not (self.top_dock.isVisible() and self._cursor_over(self.top_dock))):
+            self.top_dock.set_open(False)
+            self.top_handle.show()
+        if self._pref_auto_collapse and not self._cursor_over(self.transport):
             self.transport.set_compact(True)
 
     def _reveal_dock(self, dock: SideDock, handle: EdgeHandle):
-        """Reabre um painel recolhido (mouse na borda). Só o lado tocado abre."""
+        """Reabre a barra superior recolhida (mouse na borda)."""
         self._collapse_timer.stop()
         handle.hide()
         dock.set_open(True)
@@ -516,14 +605,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.transport.set_compact(False)
 
     def _auto_expand(self):
-        """Devolve todas as barras (sem livro aberto, ou ao desligar a opção)."""
+        """Devolve as barras (sem livro aberto, ou ao desligar a opção)."""
         self._collapse_timer.stop()
+        self.transport.set_compact(False)
         if self._reading_mode:
             return
-        for dock, handle in self._docks():
-            handle.hide()
-            dock.set_open(True)
-        self.transport.set_compact(False)
+        self.top_handle.hide()
+        self.top_dock.set_open(True)
 
     def _on_auto_collapse_toggled(self, on: bool):
         self._pref_auto_collapse = on
@@ -552,7 +640,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._word_highlights = []
         if self.current_path:
             lib.save_position(self.current_path, n, self.current_chunk_idx)
+            self._sync_push_soon()
         self.topbar.set_page(n + 1, self.total_pages)
+        self._update_chapter_label()
         focus_y, self._pending_focus_y = self._pending_focus_y, None
         self.view.show_page(self.renderer, n, focus_y)
         self.view.set_chunk_highlights([])
@@ -579,14 +669,57 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     # ──────────────────────────────────────────────────────────────
 
     def _refresh_lib(self):
-        want_finished = self.sidebar.current_tab() == "Lidos"
-        books = [(p, v) for p, v in lib.all_books().items()
-                 if os.path.exists(p) and v.get("finished", False) == want_finished]
-        self.sidebar.set_books(books)
+        self.library_view.set_books(entries_from_library(lib.all_books()))
+        title = (os.path.splitext(os.path.basename(self.current_path))[0]
+                 if self.current_path else None)
+        self.library_view.set_current_book(title)
+
+    def _library_visible(self) -> bool:
+        return self.stack.currentWidget() is self.library_view
+
+    def _show_library(self):
+        """Abre a tela de biblioteca. A leitura em andamento continua; use
+        "Continuar" (ou Esc / Ctrl+B) para voltar ao livro aberto."""
+        if self._focus_active:
+            self._focus_blocked_feedback()
+            return
+        self._collapse_timer.stop()
+        self._refresh_lib()
+        self.stack.setCurrentWidget(self.library_view)
+        self._apply_page_shortcuts()
+        self.library_view.setFocus()
+
+    def _show_reader(self):
+        self.stack.setCurrentIndex(0)
+        self._apply_page_shortcuts()
+
+    def _toggle_library(self):
+        if self._library_visible():
+            if self.current_path:
+                self._show_reader()
+        else:
+            self._show_library()
+
+    def _apply_page_shortcuts(self):
+        in_reader = not self._library_visible()
+        for s in self._reader_shortcuts:
+            s.setEnabled(in_reader)
+
+    def _on_library_pick(self, path: str):
+        if path == self.current_path and self.renderer is not None:
+            self._show_reader()         # já está aberto: só volta a ele
+            return
+        self._load_book(path)
+
+    def _on_files_dropped(self, paths: list):
+        for p in paths:
+            lib.add(p)
+        self._refresh_lib()
 
     def _on_lib_changed(self):
         self._update_finished_btn()
         self._refresh_lib()
+        self._sync_push_soon()
 
     def _remove_book(self, path: str):
         name = os.path.basename(path)
@@ -618,7 +751,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.transport.reset_timeline()
         self.topbar.set_title("Nenhum livro aberto")
         self.topbar.clear_page()
+        self.topbar.set_book_open(False)
+        self.topbar.set_finished(False)
         self.view.clear()
+        self._refresh_highlight_list()
 
     def _open_file(self):
         if self._focus_active:
@@ -642,6 +778,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             self._focus_blocked_feedback()
             return
         self._close_current_book()
+        self._show_reader()
         self._open_token += 1
         name = os.path.basename(path)
         self.topbar.set_title(f"Abrindo {name[:50] + '…' if len(name) > 50 else name}…")
@@ -674,6 +811,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         QMessageBox.critical(
             self, "Não foi possível abrir o PDF",
             f'Não foi possível abrir "{os.path.basename(path)}".\n\n{error_msg}')
+        self._show_library()
 
     def _on_book_opened(self, path: str, renderer: PDFRenderer, token: int):
         if token != self._open_token or not self._alive:
@@ -690,6 +828,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._follow_suppressed = False
         self._pending_focus_y = None
         lib.save_total(path, self.total_pages)
+        self._sync_pull_on_open(path)
 
         # Linha do tempo do audiolivro (page_lengths vem de graça da varredura
         # que o PDFRenderer já faz ao abrir o arquivo).
@@ -701,8 +840,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         name = os.path.basename(path)
         self.topbar.set_title(name[:50] + "…" if len(name) > 50 else name)
         self.topbar.set_page_range(self.total_pages)
+        self.topbar.set_book_open(True)
         self._update_finished_btn()
 
+        self._migrate_highlights()
         self._show_page(self.current_page)
         self._start_read_loop()
 
@@ -712,10 +853,11 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         lib.mark_finished(self.current_path, not lib.is_finished(self.current_path))
         self._update_finished_btn()
         self._refresh_lib()
+        self._sync_push_soon()
 
     def _update_finished_btn(self):
         if self.current_path:
-            self.right_panel.set_finished(lib.is_finished(self.current_path))
+            self.topbar.set_finished(lib.is_finished(self.current_path))
 
     # ──────────────────────────────────────────────────────────────
     # PERSISTÊNCIA / ENCERRAMENTO
@@ -762,6 +904,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._alive = False
         self._stop_read_loop()
         self._save_session()
+        self._sync_final_push()
         highlights.save_to_disk()
         self.player.quit()
         if self.renderer:

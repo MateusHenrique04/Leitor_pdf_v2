@@ -21,6 +21,7 @@ import re
 import threading
 import unicodedata
 from collections import OrderedDict, defaultdict
+from dataclasses import dataclass
 
 import pymupdf as fitz  # PyMuPDF (novo nome do pacote; `fitz` está deprecated)
 from PIL import Image
@@ -67,6 +68,13 @@ def _skip_key(line: str) -> str | None:
 class PDFOpenError(Exception):
     """Erro ao abrir um PDF: arquivo corrompido, protegido por senha,
     ou que não é um PDF válido. Mensagem já é segura para exibir ao usuário."""
+
+
+@dataclass(frozen=True)
+class TextSelection:
+    page: int            # base 0
+    text: str            # quebras de linha preservadas
+    spans: list[dict]    # um retângulo por linha, em pontos PDF
 
 
 class PDFRenderer:
@@ -444,6 +452,54 @@ class PDFRenderer:
             rect = fitz.Rect(x0, y0, x1, y1)
             text = self._doc[n].get_text("text", clip=rect)
         return " ".join(text.split())
+
+    def _words_for_selection(self, n: int) -> list:
+        if n < 0 or n >= self.total:
+            return []
+        with self._lock:
+            if self._closed:
+                return []
+            cached = getattr(self, "_selection_words", None)
+            if cached is None or cached[0] != n:
+                page = self._doc[n]
+                # Páginas giradas: leva as caixas para o sistema da imagem exibida.
+                words = sorted(
+                    ((*(fitz.Rect(w[:4]) * page.rotation_matrix), *w[4:])
+                     for w in page.get_text("words")),
+                    key=lambda w: w[5:8])
+                cached = self._selection_words = (n, words)
+        return cached[1]
+
+    def has_word_at(self, n: int, x: float, y: float) -> bool:
+        return any(w[0] <= x <= w[2] and w[1] <= y <= w[3]
+                   for w in self._words_for_selection(n))
+
+    def select_text(self, n: int, start: tuple[float, float],
+                    end: tuple[float, float]) -> TextSelection | None:
+        """Palavras inteiras entre dois pontos, na ordem de leitura.
+        O início precisa estar sobre uma palavra; o fim vale a mais próxima."""
+        words = self._words_for_selection(n)
+        first = next((i for i, w in enumerate(words)
+                      if w[0] <= start[0] <= w[2] and w[1] <= start[1] <= w[3]), None)
+        if first is None:
+            return None
+
+        def distance(i):
+            x0, y0, x1, y1 = words[i][:4]
+            return (max(y0 - end[1], 0, end[1] - y1), max(x0 - end[0], 0, end[0] - x1))
+
+        last = min(range(len(words)), key=distance)
+        lines: dict = {}
+        for w in words[min(first, last):max(first, last) + 1]:
+            lines.setdefault((w[5], w[6]), []).append(w)
+        return TextSelection(
+            page=n,
+            text=re.sub(r"(\w)-\n(?=[a-zß-ÿ])", r"\1",   # une palavra hifenizada
+                        "\n".join(" ".join(w[4] for w in ws) for ws in lines.values())),
+            spans=[{"x0": min(w[0] for w in ws), "y0": min(w[1] for w in ws),
+                    "x1": max(w[2] for w in ws), "y1": max(w[3] for w in ws)}
+                   for ws in lines.values()],
+        )
 
     def word_at(self, n: int, pdf_x: float, pdf_y: float) -> str | None:
         """

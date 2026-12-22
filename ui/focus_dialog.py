@@ -136,7 +136,7 @@ class FocusMixin:
     def _focus_start(self, minutes: int):
         self._focus_active = True
         self._focus_end_ts = time.time() + minutes * 60
-        self.right_panel.set_focus_active(True)
+        self._ui_focus_active(True)
         self._focus_tick()
         self._focus_timer.start()
 
@@ -150,26 +150,29 @@ class FocusMixin:
             return
         m, s = divmod(remaining, 60)
         h, m2 = divmod(m, 60)
-        self.right_panel.set_focus_text(
-            f"{h}h {m2:02d}m {s:02d}s" if h else f"{m:02d}:{s:02d}")
+        txt = f"{h}h {m2:02d}m {s:02d}s" if h else f"{m:02d}:{s:02d}"
+        self._set_focus_text(f"foco  {txt}")
+        # A barra superior some no modo leitura; o título da janela não.
+        self.setWindowTitle(f"LER COMIGO  ·  foco {txt}")
 
     def _focus_end_naturally(self):
         self._focus_active = False
         self._focus_timer.stop()
-        self.right_panel.set_focus_active(False)
-        self.right_panel.set_focus_text("✓ Foco concluído!")
-        QTimer.singleShot(5000, lambda: self.right_panel.set_focus_text(""))
+        self._ui_focus_active(False)
+        self._set_focus_text("✓ Foco concluído!")
+        QTimer.singleShot(5000, lambda: self._set_focus_text(""))
         self.setWindowTitle("LER COMIGO  ✓ Foco concluído!")
         QTimer.singleShot(4000, lambda: self.setWindowTitle("LER COMIGO"))
 
     def _focus_cancel(self):
         self._focus_active = False
         self._focus_timer.stop()
-        self.right_panel.set_focus_text("")
-        self.right_panel.set_focus_active(False)
+        self._set_focus_text("")
+        self._ui_focus_active(False)
+        self.setWindowTitle("LER COMIGO")
 
     def _focus_blocked_feedback(self):
         """Feedback rápido quando uma ação é bloqueada pelo foco."""
-        self.right_panel.set_focus_text(
-            f"🔒 bloqueado  ({_fmt_remaining(self._focus_remaining())})", C["red_hot"])
-        QTimer.singleShot(1800, self._focus_tick)
+        self.transport.show_status(
+            f"🔒 Bloqueado pelo modo foco  ({_fmt_remaining(self._focus_remaining())} restante)",
+            True, 2200)

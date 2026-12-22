@@ -4,7 +4,7 @@ ui/widgets.py — componentes reutilizáveis da interface Qt.
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QPainter
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QStyle,
     QStyleOptionSlider,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -35,6 +36,44 @@ class ClickSlider(QSlider):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self._markers: list[tuple[float, str]] = []
+
+    def set_markers(self, markers: list[tuple[float, str]]) -> None:
+        """Define marcadores verticais (fração 0..1, título do capítulo)."""
+        self._markers = [(max(0.0, min(1.0, f)), t) for f, t in markers]
+        self.update()
+
+    def _chapter_at(self, frac: float) -> str:
+        best = ""
+        for f, title in self._markers:
+            if f <= frac + 0.002:
+                best = title
+            else:
+                break
+        return best
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._markers:
+            return
+        opt = QStyleOptionSlider()
+        self.initStyleOption(opt)
+        style = self.style()
+        groove = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderGroove, self)
+        handle = style.subControlRect(
+            QStyle.ComplexControl.CC_Slider, opt, QStyle.SubControl.SC_SliderHandle, self)
+        span = max(1, groove.width() - handle.width())
+        cy = groove.center().y()
+        p = QPainter(self)
+        p.setPen(QColor(C["canvas_bg"]))
+        for frac, _title in self._markers:
+            if frac <= 0.005 or frac >= 0.995:
+                continue
+            x = int(groove.x() + handle.width() / 2 + frac * span)
+            p.drawLine(x, cy - 3, x, cy + 3)
+        p.end()
 
     def _value_at(self, x: float) -> int:
         opt = QStyleOptionSlider()
@@ -61,8 +100,14 @@ class ClickSlider(QSlider):
         if self.isSliderDown():
             self.setValue(self._value_at(event.position().x()))
             event.accept()
-        else:
-            super().mouseMoveEvent(event)
+            return
+        if self._markers and self.isEnabled():
+            val = self._value_at(event.position().x())
+            frac = val / max(1, self.maximum() - self.minimum())
+            chapter = self._chapter_at(frac)
+            if chapter:
+                QToolTip.showText(event.globalPosition().toPoint(), chapter, self)
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if self.isSliderDown():
@@ -113,7 +158,7 @@ class MenuButton(QPushButton):
         self._group = QActionGroup(self)
         self._group.setExclusive(True)
         self._actions: list[QAction] = []
-        self._chev = icon("chev_down", C["red_text"]).pixmap(QSize(14, 14))
+        self._chev = icon("chev_down", C["text_dim"]).pixmap(QSize(12, 12))
         for i, label in enumerate(items):
             act = self._menu.addAction(str(label))
             act.setCheckable(True)
@@ -140,14 +185,20 @@ class MenuButton(QPushButton):
 
     def _open_menu(self):
         self._menu.setMinimumWidth(self.width())
-        self._menu.exec(self.mapToGlobal(QPoint(0, self.height() + 3)))
+        below = self.mapToGlobal(QPoint(0, self.height() + 3))
+        menu_h = self._menu.sizeHint().height()
+        screen = QGuiApplication.screenAt(below) or QGuiApplication.primaryScreen()
+        if below.y() + menu_h > screen.availableGeometry().bottom():
+            # Sem espaço embaixo (barra de reprodução): abre para cima.
+            below = self.mapToGlobal(QPoint(0, -menu_h - 3))
+        self._menu.exec(below)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         p = QPainter(self)
         dpr = self._chev.devicePixelRatio() or 1.0
         w, h = self._chev.width() / dpr, self._chev.height() / dpr
-        p.drawPixmap(int(self.width() - w - 10), int((self.height() - h) / 2), self._chev)
+        p.drawPixmap(int(self.width() - w - 8), int((self.height() - h) / 2), self._chev)
         p.end()
 
 
@@ -212,6 +263,20 @@ class CollapsibleSection(QWidget):
     def _sync(self):
         self.body.setVisible(self._open)
         self._header.set_open(self._open)
+
+
+def show_popup_below(popup: QWidget, anchor: QWidget, gap: int = 4) -> None:
+    """Mostra `popup` (janela Qt.Popup) logo abaixo de `anchor`, alinhado à
+    borda direita dele e sempre dentro da tela."""
+    popup.adjustSize()
+    pos = anchor.mapToGlobal(QPoint(anchor.width() - popup.width(), anchor.height() + gap))
+    screen = QGuiApplication.screenAt(pos) or QGuiApplication.primaryScreen()
+    area = screen.availableGeometry()
+    x = max(area.left() + 4, min(pos.x(), area.right() - popup.width() - 4))
+    y = max(area.top() + 4, min(pos.y(), area.bottom() - popup.height() - 4))
+    popup.move(x, y)
+    popup.show()
+    popup.raise_()
 
 
 def ask_yes_no(parent, title: str, text: str, *, warning: bool = True) -> bool:

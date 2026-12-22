@@ -19,8 +19,9 @@ texto.
 - **Dicionário interativo**: clique em qualquer palavra do PDF para ver a
   definição (dicio.com.br / Wiktionary para PT-BR, Free Dictionary API
   para EN/ES), com detecção automática de idioma.
-- **Grifos (highlights)** manuais e automáticos, persistidos por livro/página,
-  exportáveis para Markdown.
+- **Grifos** por seleção de palavras: cores, notas, lista com busca, desfazer
+  e exportação para Markdown. Arraste a partir de uma palavra para grifar;
+  clique num grifo para editar.
 - **Barra de tempo do audiolivro**: mostra a posição atual e a duração
   estimada do livro inteiro, e um clique leva direto ao minuto escolhido.
 - **Ajuste de página por largura ou por página inteira**, com o texto
@@ -61,6 +62,9 @@ python main.py
 | `←` / `→` | Frase anterior/próxima |
 | `Ctrl` + `←` / `→` | Página anterior/próxima |
 | `Ctrl+F` | Buscar no texto |
+| `Ctrl+H` | Liga/desliga o modo grifar |
+| `Ctrl+Shift+H` | Grifar a seleção (menu aberto) |
+| `Ctrl+Z` | Desfazer alteração em grifos |
 | `Ctrl+O` | Abrir PDF |
 | `+` / `-` | Zoom in/out |
 | `Ctrl+0` | Resetar zoom |

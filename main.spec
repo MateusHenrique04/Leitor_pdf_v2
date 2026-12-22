@@ -1,4 +1,4 @@
-# -*- mode: python ; coding: utf-8 -*-
+ # -*- mode: python ; coding: utf-8 -*-
 #
 # Build: pyinstaller main.spec
 # Gera dist/main.exe — NÃO commite dist/ nem build/ (ver .gitignore).
