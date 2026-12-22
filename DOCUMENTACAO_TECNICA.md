@@ -84,6 +84,7 @@ core/
   generation.py         invalidacao de trabalho assincrono
   word_sync.py          sincronizacao visual das palavras
   dictionary.py         busca de definicoes
+  translator.py         traducao online (Google Translate + MyMemory)
   book_key.py           hash SHA-256 do PDF
   firebase_sync.py      cliente REST Firebase
 
@@ -98,14 +99,15 @@ data/
 ui/
   app.py                janela principal, atalhos, ciclo de vida e composição
   reading.py            loop de leitura TTS e navegação por página/trecho
-  page_view.py          canvas da página, zoom, pan, camadas de grifo e seleção
-  sidebar.py            biblioteca e aba de sumário na lateral esquerda
+  page_view.py          canvas da página, zoom, pan, temas, camadas de grifo e seleção
+  library_view.py       tela de biblioteca em grade com capas em cache (Ctrl+B)
   transport.py          barra inferior: transporte, timeline, voz, velocidade, volume
-  topbar.py             barra superior: título, página, zoom, busca, modo grifar/leitura
-  right_panel.py        painel direito: voz, velocidade, volume, grifos, livro, foco
+  topbar.py             barra superior: contexto, página, ferramentas e menu ⋯
+  appearance_popup.py   popover Aa (tema, ajuste, zoom, cor do grifo de leitura)
+  highlights_popup.py   popover de grifos manuais (cor, busca, filtro, desfazer, exportar)
   search.py             barra de busca (Ctrl+F) e lógica de busca no documento
   highlights_mixin.py   grifos manuais/efêmeros, notas, busca na lista e exportação
-  dict_popup.py         popup do dicionário ao clicar em palavra
+  dict_popup.py         popup de dicionário e tradução ao clicar/selecionar
   toc_window.py         montagem e navegação do sumário (TOC)
   focus_dialog.py       diálogo e temporizador do modo foco
   sync_mixin.py         login (Ctrl+L) e sincronização de progresso Firebase
@@ -118,10 +120,6 @@ tests/                  testes pytest
 assets/book.ico         ícone do executável
 ```
 
-> **Arquivos não usados pela UI atual (não editar para alterar a interface):**
-> `ui/viewer.py` é código Tkinter legado mantido sem importação; `ui/statusbar.py`
-> define `StatusBar`, mas não está montada em `ui/app.py`.
-
 ## 4.1 Onde mexer para alterar cada coisa
 
 | O que alterar | Arquivo(s) principal(is) |
@@ -132,13 +130,13 @@ assets/book.ico         ícone do executável
 | Renderização da página, zoom, pan, scroll, seleção por arrasto | `ui/page_view.py`, `core/pdf_renderer.py` |
 | Loop de narração, play/pause, avançar/voltar frase/página | `ui/reading.py`, `core/text.py`, `core/tts.py`, `core/player.py` |
 | Grifo da voz palavra por palavra e barra de tempo | `core/word_sync.py`, `core/duration.py`, `ui/highlights_mixin.py` |
-| Grifos manuais (criar, editar nota/cor, desfazer, exportar) | `ui/highlights_mixin.py`, `data/highlights.py` |
-| Biblioteca lateral, abas Lendo/Lidos e persistência de livros | `ui/sidebar.py`, `data/library.py` |
-| Barra superior (página, zoom, modo grifar, modo leitura) | `ui/topbar.py` |
-| Barra de reprodução inferior (controles, timeline, status) | `ui/transport.py` |
-| Painel lateral direito (ajustes, lista de grifos, ações do livro) | `ui/right_panel.py` |
+| Grifos manuais (criar, editar nota/cor, desfazer, exportar) | `ui/highlights_mixin.py`, `ui/highlights_popup.py`, `data/highlights.py` |
+| Biblioteca em grade, capas em cache e persistência de livros | `ui/library_view.py`, `data/library.py` |
+| Barra superior (contexto, página, ferramentas, menu `⋯`) | `ui/topbar.py` |
+| Barra de reprodução inferior (controles, timeline, voz, vel., volume) | `ui/transport.py` |
+| Popover de aparência (`Aa`: tema, ajuste, zoom, cor do grifo de leitura) | `ui/appearance_popup.py` |
 | Busca no PDF (`Ctrl+F`) | `ui/search.py`, `core/pdf_renderer.py` |
-| Dicionário interativo | `ui/dict_popup.py`, `core/dictionary.py` |
+| Dicionário interativo e tradutor online | `ui/dict_popup.py`, `core/dictionary.py`, `core/translator.py` |
 | Sumário (TOC) e modo foco | `ui/toc_window.py`, `ui/focus_dialog.py` |
 | Recolhimento automático/manual das barras | `ui/collapsible.py`, `ui/app.py` |
 | Sincronização Firebase e hash SHA-256 do PDF | `ui/sync_mixin.py`, `data/sync.py`, `core/firebase_sync.py`, `core/book_key.py` |
@@ -151,8 +149,8 @@ assets/book.ico         ícone do executável
 2. `App.__init__` restaura geometria e preferencias.
 3. O estado inicial inclui pagina, trecho, cronometro, locks, flags de modo
    foco/leitura e referencias ao renderizador e ao player.
-4. O app monta a biblioteca, pagina central, barra superior, transporte,
-   painel direito e docks recolhiveis.
+4. O app monta o leitor (`PageView`, `TopBar`, `TransportBar`, dock recolhível
+   e popovers) e a `LibraryView` num `QStackedWidget`.
 5. O usuario abre um PDF por `Ctrl+O`, pela biblioteca ou por outra acao da UI.
 6. A abertura do PDF roda em thread; o resultado volta por sinal Qt.
 7. Ao concluir, o app restaura pagina e trecho, inicia consulta remota e monta
@@ -472,8 +470,8 @@ dist/LerComigo.exe
 | Ctrl+seta esquerda/direita | Pagina anterior/proxima |
 | Ctrl+F | Buscar |
 | Ctrl+H | Alternar modo grifar |
-| Ctrl+Shift+H | Grifar selecao |
 | Ctrl+Z | Desfazer grifo |
+| Ctrl+B | Abrir/fechar biblioteca |
 | Ctrl+O | Abrir PDF |
 | Ctrl+L | Login de sincronizacao |
 | Ctrl+0 | Resetar zoom |
@@ -512,4 +510,4 @@ repositorio remoto, revisao/conflito e interface de conta.
 | Base dir | Pasta local usada para os JSON de estado. |
 | Ponto PDF | Unidade nativa do PDF usada pela PyMuPDF. |
 
-Documento atualizado em 18/12/2026.
+Documento atualizado em 22/12/2026.

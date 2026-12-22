@@ -6,19 +6,15 @@ import logging
 
 import pygame
 
-from config import TEMP_DIR
-
 log = logging.getLogger(__name__)
 
 
 class Player:
     def __init__(self):
-        TEMP_DIR.mkdir(parents=True, exist_ok=True)
         pygame.mixer.pre_init(44100, -16, 2, 512)
         pygame.mixer.init()
         self._volume  = 0.7
         self._paused  = True
-        self._toggle  = False
         self._offset_seconds: float = 0.0   # acumula tempo antes de pausas
         pygame.mixer.music.set_volume(self._volume)
 

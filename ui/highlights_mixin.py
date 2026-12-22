@@ -357,14 +357,20 @@ class HighlightsMixin:
         book_name = os.path.splitext(os.path.basename(self.current_path))[0]
         dest, _filter = QFileDialog.getSaveFileName(
             self, "Salvar grifos como…", f"grifos_{book_name}.md",
-            "Markdown (*.md);;Texto (*.txt);;Todos (*.*)")
+            "Markdown (*.md);;JSON (*.json);;CSV (*.csv);;Texto (*.txt);;Todos (*.*)")
         if not dest:
             return
 
         items = [(int(p), h, self._highlight_text(int(p), h))
                  for p, page_highlights in all_h.items() for h in page_highlights]
         names = {color: label.split(" ", 1)[-1] for label, color in HIGHLIGHT_COLORS.items()}
-        content = highlights.to_markdown(book_name, items, names)
+        ext = Path(dest).suffix.lower()
+        if ext == ".json":
+            content = highlights.to_json(book_name, items, names)
+        elif ext == ".csv":
+            content = highlights.to_csv(book_name, items, names)
+        else:
+            content = highlights.to_markdown(book_name, items, names)
 
         try:
             Path(dest).write_text(content, encoding="utf-8")

@@ -3,45 +3,51 @@
 ## Estrutura
 
 ```
-ler_comigo/
 ├── main.py                 ← só inicializa (QApplication + App)
-├── config.py                ← cores, fontes, vozes, velocidades, caminhos
-├── core/                    ← lógica sem interface (testável sem UI)
-│   ├── pdf_renderer.py      ← abre PDF, renderiza páginas, extrai/busca texto
-│   ├── text.py              ← build_chunks() — frases do PDF agrupadas nos trechos do TTS
-│   ├── tts.py                ← gera áudio via edge-tts
-│   ├── duration.py           ← BookTimeline — duração estimada e posição no livro
-│   ├── player.py             ← controla pygame (play/pause/posição)
-│   ├── dictionary.py         ← busca de definições (dicio.com.br, Wiktionary, Free Dictionary)
-│   └── generation.py         ← GenerationGuard — cancela trabalho obsoleto entre threads
-├── data/                    ← persistência em JSON (sem interface)
-│   ├── _jsonio.py            ← escrita atômica + backup de JSON corrompido
-│   ├── library.py            ← biblioteca de livros (progresso, total de páginas, lido/não lido)
-│   ├── highlights.py         ← grifos por livro/página (identificados por id)
-│   ├── prefs.py              ← preferências persistidas (voz, velocidade, volume, zoom, etc.)
-│   └── history.py            ← histórico de sessões de leitura
-└── ui/                      ← interface (PySide6/Qt)
-    ├── app.py                 ← janela principal (QMainWindow) — monta os
-    │                            widgets, liga os sinais, estado compartilhado
-    │   ── widgets: uma região da tela cada ──
-    ├── page_view.py           ← a página (QGraphicsView), zoom/pan, destaques
-    ├── sidebar.py             ← biblioteca de livros, abrir/remover PDF
-    ├── topbar.py              ← título, zoom, página, modo leitura
-    ├── transport.py           ← play/pause/±página/±trecho, barra de tempo
-    ├── right_panel.py         ← voz, velocidade, volume, cor de grifo
-    ├── collapsible.py         ← recolher/revelar as colunas laterais
-    ├── search.py              ← barra de busca (widget) + busca no livro (mixin)
+├── config.py               ← cores, fontes, vozes, velocidades, caminhos
+├── core/                   ← lógica sem interface (testável sem UI)
+│   ├── pdf_renderer.py     ← abre PDF, renderiza páginas, extrai/busca texto
+│   ├── text.py             ← build_chunks() — frases do PDF agrupadas nos trechos do TTS
+│   ├── tts.py              ← gera áudio e word-timings via edge-tts
+│   ├── duration.py         ← BookTimeline — duração estimada e posição no livro
+│   ├── word_sync.py        ← casamento visual palavra a palavra
+│   ├── player.py           ← controla pygame (play/pause/posição)
+│   ├── dictionary.py       ← busca de definições (dicio.com.br, Wiktionary, Free Dictionary)
+│   ├── translator.py       ← tradução online (Google Translate + fallback MyMemory)
+│   ├── book_key.py         ← chave SHA-256 do PDF com cache local
+│   ├── firebase_sync.py    ← cliente REST Firebase Auth e Realtime Database
+│   └── generation.py       ← GenerationGuard — cancela trabalho obsoleto entre threads
+├── data/                   ← persistência em JSON (sem interface)
+│   ├── _jsonio.py          ← escrita atômica + backup de JSON corrompido
+│   ├── library.py          ← biblioteca de livros (progresso, total de páginas, lido/não lido)
+│   ├── highlights.py       ← grifos por livro/página (identificados por id)
+│   ├── prefs.py            ← preferências persistidas (voz, velocidade, volume, zoom, etc.)
+│   ├── history.py          ← histórico de sessões de leitura
+│   └── sync.py             ← sessão e integração de sincronização Firebase
+└── ui/                     ← interface (PySide6/Qt)
+    ├── app.py              ← janela principal (QMainWindow) — monta os
+    │                          widgets, liga os sinais, estado compartilhado
+    │   ── widgets / popovers: uma região da tela cada ──
+    ├── page_view.py        ← a página (QGraphicsView), zoom/pan, temas, destaques
+    ├── library_view.py     ← biblioteca em grade com capas em cache (Ctrl+B)
+    ├── topbar.py           ← barra superior (contexto, página, ferramentas, menu ⋯)
+    ├── transport.py        ← barra inferior (play/pause, timeline, voz/vel./volume)
+    ├── appearance_popup.py ← popover Aa (tema, ajuste, zoom, cor do grifo de leitura)
+    ├── highlights_popup.py ← popover de grifos manuais (cor, busca, filtro, exportar)
+    ├── collapsible.py      ← recolher/revelar dock superior
+    ├── search.py           ← barra de busca (widget) + busca no livro (mixin)
     │   ── mixins: um comportamento cada ──
-    ├── reading.py             ← loop de leitura TTS, destaque por palavra
-    ├── highlights_mixin.py    ← criar/apagar/exportar grifos, grifo efêmero
-    ├── dict_popup.py          ← popup de definição de palavra
-    ├── toc_window.py          ← janela de sumário
-    ├── focus_dialog.py        ← modo foco (temporizador)
+    ├── reading.py          ← loop de leitura TTS, destaque por palavra
+    ├── highlights_mixin.py ← criar/apagar/exportar grifos, grifo efêmero
+    ├── dict_popup.py       ← popup de definição e tradução de palavra/trecho
+    ├── toc_window.py       ← popup de sumário (TOC)
+    ├── focus_dialog.py     ← modo foco (temporizador)
+    ├── sync_mixin.py       ← login (Ctrl+L) e sincronização de progresso
     │   ── apoio ──
-    ├── theme.py               ← paleta, fonte e QSS da aplicação
-    ├── icons.py               ← ícones desenhados em código
-    └── widgets.py             ← componentes reutilizáveis (ClickSlider,
-                                 ElidedLabel, MenuButton, CollapsibleSection)
+    ├── theme.py            ← paleta, fonte e QSS da aplicação
+    ├── icons.py            ← ícones vetoriais SVG
+    └── widgets.py          ← componentes reutilizáveis (ClickSlider,
+                              ElidedLabel, MenuButton, CollapsibleSection)
 ```
 
 A camada `ui/` mistura duas coisas de propósito, e saber qual é qual poupa
@@ -50,9 +56,7 @@ conhece a `App`); **comportamento é mixin** da `App` (usa `self.renderer`,
 `self.view`, `self.player`, e por isso só funciona dentro dela).
 
 Lógica que não depende da interface fica em `core/`/`data/` — é o que os
-testes em `tests/` exercitam sem precisar abrir a UI. Foi essa regra que
-permitiu trocar a camada gráfica inteira de CustomTkinter para Qt sem tocar
-nos testes.
+testes em `tests/` exercitam sem precisar abrir a UI.
 
 ## Regra de ouro
 
@@ -68,17 +72,20 @@ nos testes.
 | Duração estimada do livro / barra de tempo | `core/duration.py`     |
 | Controle de áudio (play/pause/posição) | `core/player.py`          |
 | Busca de definição de palavra          | `core/dictionary.py`      |
+| Tradução online de palavra/trecho      | `core/translator.py`      |
+| Sincronização Firebase / chave SHA-256 | `core/firebase_sync.py`, `core/book_key.py`, `data/sync.py`, `ui/sync_mixin.py` |
 | O que salva por livro (progresso etc.) | `data/library.py`         |
 | Grifos salvos                          | `data/highlights.py`      |
 | Preferências do usuário                | `data/prefs.py`           |
 | Histórico de sessões                   | `data/history.py`         |
-| Biblioteca / abrir PDF                 | `ui/sidebar.py`           |
-| Página, zoom, pan, camadas de destaque | `ui/page_view.py`         |
-| Barra superior (título, zoom, página)  | `ui/topbar.py`            |
+| Biblioteca em grade / capas            | `ui/library_view.py`      |
+| Página, zoom, pan, temas, destaques    | `ui/page_view.py`         |
+| Barra superior (título, página, ações) | `ui/topbar.py`            |
 | Transporte e barra de tempo            | `ui/transport.py`         |
+| Popover de aparência (`Aa`)            | `ui/appearance_popup.py`  |
+| Popover de grifos manuais              | `ui/highlights_popup.py`  |
 | Loop de leitura / destaque por palavra | `ui/reading.py`           |
 | Busca no documento                     | `ui/search.py`            |
-| Painel de voz/velocidade/volume/cor    | `ui/right_panel.py`       |
 | Criar/apagar/exportar grifo            | `ui/highlights_mixin.py`  |
 | Cores, fonte e QSS da interface        | `ui/theme.py`             |
 | Atalhos de teclado / estado global     | `ui/app.py`               |
@@ -89,8 +96,8 @@ nos testes.
 1. Em `data/library.py`, criar uma função `save_algo(path, valor)` que lê
    `_load()`, escreve a chave e chama `_save(d)` — siga o padrão de
    `save_total`/`mark_finished`.
-2. Usar essa função em `ui/sidebar.py` ou `ui/reading.py`, onde o evento
-   que deve disparar a mudança acontece.
+2. Usar essa função em `ui/library_view.py`, `ui/app.py` ou `ui/reading.py`,
+   onde o evento que deve disparar a mudança acontece.
 
 ### Adicionar busca no texto
 `core/pdf_renderer.py` já expõe `search_text(page, texto)` (4 estratégias
@@ -112,7 +119,7 @@ Em `config.py`, adicionar no dicionário `VOICES`:
 ```python
 "Nova Voz (PT-BR)": "pt-BR-NomeNeural",
 ```
-O dropdown em `ui/right_panel.py` se atualiza automaticamente. O rótulo
+O seletor em `ui/transport.py` se atualiza automaticamente. O rótulo
 segue sempre `Nome (IDIOMA-PAÍS)`, porque o país é o que distingue vozes do
 mesmo idioma (ES-ES é espanhol da Espanha, ES-MX é o mexicano).
 
@@ -121,21 +128,11 @@ Para ver os identificadores disponíveis:
 python -c "import asyncio, edge_tts; [print(v['ShortName'], v['Locale'], v['Gender']) for v in asyncio.run(edge_tts.list_voices())]"
 ```
 
-### Adicionar uma seção ao painel direito
-Use `CollapsibleSection` de `ui/widgets.py` em `ui/right_panel.py`, seguindo
-o helper `section()` que já existe lá:
-```python
-sec = CollapsibleSection("Minha seção", open_=False)
-sec.toggled_open.connect(self.section_toggled)
-lay.addWidget(sec)
-sec.body_layout.addWidget(QPushButton("Ação", clicked=...))
-```
-O estado aberto/recolhido de cada seção é persistido em `data/prefs.py` sob
-a chave `panel_sections`, por título — por isso o sinal `toggled_open`
-carrega o título da seção.
-Só voz, velocidade e volume ficam sempre visíveis — são os únicos que se
-ajustam durante a leitura. O resto começa recolhido para o painel caber
-na janela mínima (900×600) sem rolagem.
+### Adicionar uma configuração de aparência
+Use `ui/appearance_popup.py` para opções visuais ligadas à página (tema,
+ajuste, zoom, cor do grifo de leitura) e persista a chave em `data/prefs.py`.
+Para manter o leitor limpo mesmo na janela mínima (`1000×640`), prefira
+popovers ancorados na barra superior em vez de painéis fixos laterais.
 
 ### Escolher a cor de um texto novo
 A rampa em `config.py` (`text`, `text_soft`, `text_dim`) já é garantida
@@ -148,7 +145,7 @@ Em `config.py`, adicionar no dicionário `SPEEDS`:
 ```python
 "3×": 200,
 ```
-O grid de botões em `ui/right_panel.py` se atualiza automaticamente.
+O seletor em `ui/transport.py` se atualiza automaticamente.
 
 ### Mudar como o texto é dividido em trechos para o TTS
 Edite `core/text.py` (não `ui/reading.py` — as funções são compartilhadas
@@ -164,5 +161,4 @@ entre o loop de leitura e a navegação por trecho, e têm testes dedicados em
   gerar e tornam os botões `◂`/`▸` mais grossos.
 
 Onde o texto é quebrado em parágrafos é outro arquivo:
-`PDFRenderer.text_for_page()` em `core/pdf_renderer.py` — ver
-§9.2.1 da documentação técnica.
+`PDFRenderer.text_for_page()` em `core/pdf_renderer.py`.

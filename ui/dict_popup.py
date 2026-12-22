@@ -6,6 +6,7 @@ import threading
 from PySide6.QtCore import QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -15,12 +16,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import data.prefs as prefs
 from config import C
 from core import dictionary as dic
 from core import translator as tr
 from ui.theme import mono_font
 
 _LANG_TAG = {"pt-BR": "PT-BR", "en": "EN", "es": "ES"}
+_TARGET_LANGS = [
+    ("PT-BR", "pt-BR"),
+    ("EN", "en"),
+    ("ES", "es"),
+    ("FR", "fr"),
+    ("DE", "de"),
+    ("IT", "it"),
+]
 
 
 class _RoundedPopup(QFrame):
@@ -213,10 +223,14 @@ class DictPopup(_RoundedPopup):
 class TranslatePopup(_RoundedPopup):
     """Popup de tradução de trechos/frases selecionadas."""
 
-    def __init__(self, parent, text: str, result: dict | None = None, loading: bool = False):
+    target_lang_changed = Signal(str)
+
+    def __init__(self, parent, text: str, result: dict | None = None,
+                 loading: bool = False, target_lang: str = "pt-BR"):
         super().__init__(parent)
         self._original = tr.clean_text(text)
         self._translated = ""
+        self._target_lang = target_lang or "pt-BR"
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 8, 4, 8)
@@ -234,9 +248,17 @@ class TranslatePopup(_RoundedPopup):
         title = QLabel("Tradução")
         title.setObjectName("dictPos")
         hrow.addWidget(title, 1)
-        self._lang_tag = QLabel("AUTO → PT-BR")
+        self._lang_tag = QLabel(f"AUTO → {tr.lang_label(self._target_lang)}")
         self._lang_tag.setObjectName("langTag")
         hrow.addWidget(self._lang_tag, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._target_combo = QComboBox()
+        self._target_combo.setToolTip("Idioma de destino")
+        for label, code in _TARGET_LANGS:
+            self._target_combo.addItem(label, code)
+        idx = self._target_combo.findData(self._target_lang)
+        self._target_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self._target_combo.currentIndexChanged.connect(self._on_target_combo)
+        hrow.addWidget(self._target_combo, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(hdr)
 
         self._body = QLabel("")
@@ -277,6 +299,15 @@ class TranslatePopup(_RoundedPopup):
             self._refit()
         else:
             self.set_result(result)
+
+    def _on_target_combo(self):
+        code = self._target_combo.currentData()
+        if code and code != self._target_lang:
+            self._target_lang = code
+            self._body.setText("Traduzindo…")
+            self._copy_btn.setEnabled(False)
+            self._lang_tag.setText(f"AUTO → {tr.lang_label(code)}")
+            self.target_lang_changed.emit(code)
 
     def _copy(self):
         if self._translated:
@@ -356,7 +387,11 @@ class DictPopupMixin:
                 self._translate_popup.close()
             except RuntimeError:
                 pass
-        popup = TranslatePopup(self, cleaned, loading=True)
+        target = prefs.get_all().get("translate_target_lang") or "pt-BR"
+        popup = TranslatePopup(self, cleaned, loading=True, target_lang=target)
+        popup.target_lang_changed.connect(
+            lambda lang: self._change_translate_target(cleaned, lang, global_pos)
+        )
         self._translate_popup = popup
         popup.show_near(global_pos)
 
@@ -364,12 +399,22 @@ class DictPopupMixin:
         token = self._trans_req_token
         threading.Thread(
             target=self._fetch_translation_and_show,
-            args=(token, cleaned, global_pos),
+            args=(token, cleaned, target, global_pos),
             daemon=True,
         ).start()
 
-    def _fetch_translation_and_show(self, token: int, text: str, global_pos: QPoint):
-        result = tr.translate(text, target_lang="pt-BR")
+    def _change_translate_target(self, text: str, target_lang: str, global_pos: QPoint):
+        prefs.set_value("translate_target_lang", target_lang)
+        self._trans_req_token = getattr(self, "_trans_req_token", 0) + 1
+        token = self._trans_req_token
+        threading.Thread(
+            target=self._fetch_translation_and_show,
+            args=(token, text, target_lang, global_pos),
+            daemon=True,
+        ).start()
+
+    def _fetch_translation_and_show(self, token: int, text: str, target_lang: str, global_pos: QPoint):
+        result = tr.translate(text, target_lang=target_lang)
         if self._alive and token == getattr(self, "_trans_req_token", 0):
             self.sig_translate.emit(text, result, global_pos)
 

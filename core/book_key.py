@@ -4,8 +4,10 @@ core/book_key.py — chave do livro para a sincronização.
 qualquer aparelho, sem enviar o arquivo.
 """
 import hashlib
-import json
 import os
+from pathlib import Path
+
+from data._jsonio import load_json, save_json
 
 
 def book_key(caminho_pdf):
@@ -18,24 +20,21 @@ def book_key(caminho_pdf):
 
 
 def book_key_cached(caminho_pdf, arquivo_cache="book_keys.json"):
-    """Usa o hash salvo se o arquivo não mudou (mesmo tamanho e data)."""
+    """Usa o hash salvo se o arquivo não mudou (mesmo tamanho e mtime_ns)."""
     caminho_pdf = os.path.abspath(caminho_pdf)
+    cache_path = Path(arquivo_cache)
     st = os.stat(caminho_pdf)
-    assinatura = {"size": st.st_size, "mtime": int(st.st_mtime)}
+    assinatura = {"size": st.st_size, "mtime": int(st.st_mtime), "mtime_ns": st.st_mtime_ns}
 
-    try:
-        with open(arquivo_cache, encoding="utf-8") as f:
-            cache = json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        cache = {}
+    raw = load_json(cache_path, {})
+    cache = raw if isinstance(raw, dict) else {}
 
     item = cache.get(caminho_pdf)
     if item and item.get("size") == assinatura["size"] \
-            and item.get("mtime") == assinatura["mtime"]:
+            and item.get("mtime_ns") == assinatura["mtime_ns"]:
         return item["key"]
 
     chave = book_key(caminho_pdf)
     cache[caminho_pdf] = {**assinatura, "key": chave}
-    with open(arquivo_cache, "w", encoding="utf-8") as f:
-        json.dump(cache, f, indent=2)
+    save_json(cache_path, cache)
     return chave

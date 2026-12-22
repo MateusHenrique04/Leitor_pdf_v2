@@ -1,7 +1,9 @@
 """
-Testes de data/_jsonio.py — escrita atômica e backup de arquivo
-corrompido em vez de descartar dados do usuário silenciosamente.
+Testes de data/_jsonio.py — escrita atômica, segurança sob concorrência
+e backup de arquivo corrompido em vez de descartar dados do usuário.
 """
+import threading
+
 from data._jsonio import load_json, save_json
 
 
@@ -20,8 +22,31 @@ def test_save_then_load_roundtrip(tmp_path):
 def test_save_json_is_atomic_no_leftover_tmp_file(tmp_path):
     path = tmp_path / "data.json"
     save_json(path, {"a": 1})
-    tmp_file = path.with_suffix(path.suffix + ".tmp")
-    assert not tmp_file.exists()
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_save_json_concurrent_threads_no_corruption(tmp_path):
+    path = tmp_path / "concurrent.json"
+    errors: list[Exception] = []
+
+    def writer(tid: int):
+        try:
+            for i in range(25):
+                assert save_json(path, {"thread": tid, "iter": i}) is True
+        except Exception as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=writer, args=(t,)) for t in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert not errors
+    assert list(tmp_path.glob("*.tmp")) == []
+    final = load_json(path, None)
+    assert isinstance(final, dict)
+    assert "thread" in final and "iter" in final
 
 
 def test_load_corrupted_file_backs_up_and_returns_default(tmp_path):

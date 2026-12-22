@@ -96,3 +96,24 @@ def test_persists_to_disk_after_every_change():
     lib.remove("book.pdf")
     saved = json.loads(config.LIBRARY_FILE.read_text(encoding="utf-8"))
     assert "book.pdf" not in saved
+
+
+def test_set_shelf_get_shelf_and_all_shelves():
+    lib.add("a.pdf")
+    lib.add("b.pdf")
+    lib.add("c.pdf")
+
+    assert lib.all_shelves() == []
+    assert lib.get_shelf("a.pdf") == ""
+
+    lib.set_shelf("a.pdf", "Estudos")
+    lib.set_shelf("b.pdf", "Ficção")
+    lib.set_shelf("c.pdf", "  estudos  ")
+
+    assert lib.get_shelf("a.pdf") == "Estudos"
+    assert lib.get_shelf("c.pdf") == "Estudos"
+    assert lib.all_shelves() == ["Estudos", "Ficção"]
+
+    lib.set_shelf("b.pdf", "")
+    assert lib.get_shelf("b.pdf") == ""
+    assert lib.all_shelves() == ["Estudos"]

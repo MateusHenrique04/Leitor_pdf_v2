@@ -167,105 +167,117 @@ class ReadingMixin:
 
             # speak() nunca lança — trata as próprias falhas e devolve
             # (b"", []) para o loop pular o trecho (ver core/tts.py).
-            next_audio_task = asyncio.create_task(speak(chunks[start_idx], self._voice, self._speed))
+            next_audio_task: asyncio.Task | None = asyncio.create_task(
+                speak(chunks[start_idx], self._voice, self._speed)
+            )
 
-            for i in range(start_idx, len(chunks)):
-                if not self._is_current_gen(gen):
-                    break
-
-                with self._state_lock:
-                    if not self._read_gen.is_current(gen):
+            try:
+                for i in range(start_idx, len(chunks)):
+                    if not self._is_current_gen(gen):
                         break
-                    self.current_chunk_idx = i
-                self._current_text = chunks[i]
 
-                audio, timings = await next_audio_task
-
-                # Pré-gera o próximo trecho enquanto o atual toca
-                if i + 1 < len(chunks):
-                    next_audio_task = asyncio.create_task(
-                        speak(chunks[i + 1], self._voice, self._speed)
-                    )
-
-                if not self._is_current_gen(gen):
-                    break
-                if not audio:
-                    self.sig_status.emit("⚠ Falha ao gerar áudio — verifique sua conexão.", True)
-                    continue
-
-                # Retângulo de cada palavra que será falada (barato: uma
-                # leitura da página, com cache)
-                word_bboxes = self._precompute_word_bboxes(timings, page)
-
-                # Grifa o trecho inteiro antes de tocar, para nunca haver um
-                # instante sem indicação visual do que está sendo lido.
-                if not self._highlight_chunk_from_words(word_bboxes):
-                    self._highlight_ephemeral()
-
-                if not self._is_current_gen(gen):
-                    break
-                self.player.play(audio)
-
-                # Instante em que só sobra silêncio no MP3; None quando o TTS
-                # não devolveu timings e só resta esperar o fim.
-                stop_at = speech_end(timings)
-
-                # Publica onde a leitura está, para a barra de tempo. É uma
-                # troca de referência de tupla (atômica em CPython). O tempo
-                # que este trecho consome também calibra a estimativa de
-                # duração do livro — vem dos timings do TTS, não do relógio,
-                # então uma pausa do usuário não estraga a medição.
-                if stop_at:
-                    duracao = stop_at + INTER_CHUNK_PAUSE_S
-                    self._reading_pos = (tocado, duracao)
-                    tocado += duracao
-                    if self._timeline is not None:
-                        self._timeline.observe(len(chunks[i]), duracao)
-
-                word_idx = -1
-                while (self.player.is_busy() or self.player.is_paused) \
-                        and self._is_current_gen(gen):
-                    await asyncio.sleep(PLAYBACK_POLL_S)
-
-                    if self.player.is_paused:
-                        continue
-
-                    pos = self.player.get_pos()
-                    if stop_at is not None and pos >= stop_at:
-                        break
-                    if not word_bboxes:
-                        continue
-
-                    new_idx = word_idx
-                    for wi, (wb_start, wb_end, _wb_rects) in enumerate(word_bboxes):
-                        if wb_start <= pos < wb_end:
-                            new_idx = wi
+                    with self._state_lock:
+                        if not self._read_gen.is_current(gen):
                             break
-                        elif pos >= wb_end and wi == len(word_bboxes) - 1:
-                            new_idx = wi
+                        self.current_chunk_idx = i
+                    self._current_text = chunks[i]
 
-                    if new_idx != word_idx and new_idx >= 0:
-                        word_idx = new_idx
-                        rects = word_bboxes[word_idx][2]
-                        if rects:
-                            # O fundo do trecho continua; só a palavra muda.
-                            read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
-                            self._word_highlights = [
-                                {**r, "color": read_color, "opacity": WORD_HIGHLIGHT_OPACITY}
-                                for r in rects
-                            ]
-                            if self._alive:
-                                self.sig_follow.emit()
+                    audio, timings = await next_audio_task
+                    next_audio_task = None
 
-                if self._is_current_gen(gen):
-                    await asyncio.sleep(INTER_CHUNK_PAUSE_S)
+                    # Pré-gera o próximo trecho enquanto o atual toca
+                    if i + 1 < len(chunks) and self._is_current_gen(gen):
+                        next_audio_task = asyncio.create_task(
+                            speak(chunks[i + 1], self._voice, self._speed)
+                        )
 
-            if self._is_current_gen(gen):
+                    if not self._is_current_gen(gen):
+                        break
+                    if not audio:
+                        self.sig_status.emit("⚠ Falha ao gerar áudio — verifique sua conexão.", True)
+                        continue
+
+                    # Retângulo de cada palavra que será falada (barato: uma
+                    # leitura da página, com cache)
+                    word_bboxes = self._precompute_word_bboxes(timings, page)
+
+                    # Grifa o trecho inteiro antes de tocar, para nunca haver um
+                    # instante sem indicação visual do que está sendo lido.
+                    if not self._highlight_chunk_from_words(word_bboxes):
+                        self._highlight_ephemeral()
+
+                    if not self._is_current_gen(gen):
+                        break
+                    self.player.play(audio)
+
+                    # Instante em que só sobra silêncio no MP3; None quando o TTS
+                    # não devolveu timings e só resta esperar o fim.
+                    stop_at = speech_end(timings)
+
+                    # Publica onde a leitura está, para a barra de tempo. É uma
+                    # troca de referência de tupla (atômica em CPython). O tempo
+                    # que este trecho consome também calibra a estimativa de
+                    # duração do livro — vem dos timings do TTS, não do relógio,
+                    # então uma pausa do usuário não estraga a medição.
+                    if stop_at:
+                        duracao = stop_at + INTER_CHUNK_PAUSE_S
+                        self._reading_pos = (tocado, duracao)
+                        tocado += duracao
+                        if self._timeline is not None:
+                            self._timeline.observe(len(chunks[i]), duracao)
+
+                    word_idx = -1
+                    while (self.player.is_busy() or self.player.is_paused) \
+                            and self._is_current_gen(gen):
+                        await asyncio.sleep(PLAYBACK_POLL_S)
+
+                        if self.player.is_paused:
+                            continue
+
+                        pos = self.player.get_pos()
+                        if stop_at is not None and pos >= stop_at:
+                            break
+                        if not word_bboxes:
+                            continue
+
+                        new_idx = word_idx
+                        for wi, (wb_start, wb_end, _wb_rects) in enumerate(word_bboxes):
+                            if wb_start <= pos < wb_end:
+                                new_idx = wi
+                                break
+                            elif pos >= wb_end and wi == len(word_bboxes) - 1:
+                                new_idx = wi
+
+                        if new_idx != word_idx and new_idx >= 0:
+                            word_idx = new_idx
+                            rects = word_bboxes[word_idx][2]
+                            if rects:
+                                # O fundo do trecho continua; só a palavra muda.
+                                read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
+                                self._word_highlights = [
+                                    {**r, "color": read_color, "opacity": WORD_HIGHLIGHT_OPACITY}
+                                    for r in rects
+                                ]
+                                if self._alive:
+                                    self.sig_follow.emit()
+
+                    if self._is_current_gen(gen):
+                        await asyncio.sleep(INTER_CHUNK_PAUSE_S)
+            finally:
+                if next_audio_task is not None and not next_audio_task.done():
+                    next_audio_task.cancel()
+                    await asyncio.gather(next_audio_task, return_exceptions=True)
+
+            with self._state_lock:
+                if not self._read_gen.is_current(gen):
+                    break
                 self.current_page += 1
                 self.current_chunk_idx = 0
-                if self.current_page >= self.total_pages and self.current_path:
-                    lib.mark_finished(self.current_path, True)
-                    self.sig_lib_changed.emit()
+                finished_book = self.current_page >= self.total_pages
+                current_path = self.current_path
+            if finished_book and current_path:
+                lib.mark_finished(current_path, True)
+                self.sig_lib_changed.emit()
 
     def _restart_loop(self):
         """Para o loop atual e reinicia da página/frase correntes — cada

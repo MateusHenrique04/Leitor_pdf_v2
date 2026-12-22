@@ -41,9 +41,6 @@ def player_module(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "pygame", pygame_stub)
     sys.modules.pop("core.player", None)
 
-    # config.TEMP_DIR precisa existir para Player.__init__ (mkdir).
-    monkeypatch.setattr("config.TEMP_DIR", tmp_path, raising=False)
-
     import core.player as player_mod
 
     yield player_mod, music_state

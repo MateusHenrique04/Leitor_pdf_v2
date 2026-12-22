@@ -32,6 +32,7 @@ book_keys.json
 .window_geometry
 .covers/
 *.bak
+logs/
 
 # Testes e lint
 .pytest_cache/

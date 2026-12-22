@@ -21,6 +21,7 @@ _DEFAULTS = {
     "autoscroll": True,
     "highlight_color_label": None,  # None = usa DEFAULT_HIGHLIGHT_LABEL
     "reading_highlight_color_label": None,  # None = usa Ciano (TTS)
+    "translate_target_lang": "pt-BR",       # idioma padrão do tradutor
 }
 
 _cache: dict | None = None

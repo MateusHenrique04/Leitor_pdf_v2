@@ -25,9 +25,9 @@ abaixo, que o Qt entrega na thread da interface.
 import datetime
 import logging
 import os
-import shutil
 import threading
 import time
+from logging.handlers import RotatingFileHandler
 
 from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor, QKeySequence, QShortcut
@@ -43,11 +43,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import data.backup as backup
 import data.highlights as highlights
 import data.history as hist
 import data.library as lib
 import data.prefs as prefs
 from config import (
+    BASE,
     DEFAULT_FIT_MODE,
     DEFAULT_HIGHLIGHT_LABEL,
     DEFAULT_PAGE_THEME,
@@ -75,6 +77,7 @@ from ui.library_view import LibraryView, entries_from_library
 from ui.page_view import PageView
 from ui.reading import ReadingMixin
 from ui.search import SearchBar, SearchMixin
+from ui.stats_dialog import StatsDialog
 from ui.sync_mixin import SyncMixin
 from ui.toc_window import TocMixin, TocPopup
 from ui.topbar import TopBar
@@ -82,7 +85,35 @@ from ui.transport import TransportBar
 from ui.widgets import ask_yes_no
 
 log = logging.getLogger(__name__)
-logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+
+
+def _configure_logging() -> None:
+    """Configura log no console e em arquivo rotativo (essencial no .exe com
+    console=False, onde stdout/stderr são descartados)."""
+    root = logging.getLogger()
+    if root.handlers:
+        return
+    root.setLevel(logging.INFO)
+    fmt = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+    stream_handler = logging.StreamHandler()
+    stream_handler.setFormatter(fmt)
+    root.addHandler(stream_handler)
+    try:
+        log_dir = BASE / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        file_handler = RotatingFileHandler(
+            log_dir / "lercomigo.log",
+            maxBytes=1_000_000,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(fmt)
+        root.addHandler(file_handler)
+    except OSError:
+        pass
+
+
+_configure_logging()
 
 # O zoom da versão Tk (padrão 2,5) tinha outra base de cálculo; usar a mesma
 # chave abriria o app com a página enorme. A nova guarda em chave própria.
@@ -184,6 +215,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.player.volume = self._pref_volume
         self._init_search()
         self._init_focus()
+        self._sleep_end_time: float | None = None
+        self._sleep_timer = QTimer(self)
+        self._sleep_timer.setSingleShot(True)
+        self._sleep_timer.timeout.connect(self._on_sleep_timeout)
 
         # Recolhimento automático das barras (ver _schedule_auto_collapse).
         self._collapse_timer = QTimer(self)
@@ -283,6 +318,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.library_view.remove_requested.connect(self._remove_book)
         self.library_view.back_requested.connect(self._show_reader)
         self.library_view.files_dropped.connect(self._on_files_dropped)
+        self.library_view.stats_requested.connect(self._open_stats_dialog)
+        self.library_view.shelf_changed.connect(self._on_shelf_changed)
         self.topbar.library_clicked.connect(self._show_library)
 
         # Topo
@@ -335,6 +372,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         tb.focus_clicked.connect(self._open_focus_dialog)
         tb.auto_collapse_toggled.connect(self._on_auto_collapse_toggled)
         tb.sync_login_clicked.connect(self._sync_login)
+        tb.stats_clicked.connect(self._open_stats_dialog)
+        tb.sleep_timer_selected.connect(self._set_sleep_timer)
+        tb.backup_requested.connect(self._create_backup)
+        tb.restore_requested.connect(self._restore_backup)
 
         # Sumário e grifos (popups)
         self.toc_popup.page_chosen.connect(self._goto_page_from_toc)
@@ -662,10 +703,71 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             now = time.time()
             self._session_secs += now - self._last_tick
             self._last_tick = now
+        if self._sleep_end_time is not None:
+            rem_min = max(1, int((self._sleep_end_time - time.time() + 59) // 60))
+            self.topbar.set_sleep_remaining(rem_min)
         m, s = divmod(int(self._session_secs), 60)
         h, m = divmod(m, 60)
         self.transport.set_session_text(f"sessão  {h:02d}:{m:02d}:{s:02d}")
         self._refresh_timeline()
+
+    def _open_stats_dialog(self):
+        StatsDialog(self).exec()
+
+    def _create_backup(self):
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "Fazer backup dos dados", f"lercomigo_backup_{stamp}.zip",
+            "Arquivo ZIP (*.zip)")
+        if not dest:
+            return
+        try:
+            included = backup.create_backup(dest)
+        except Exception as e:
+            QMessageBox.critical(self, "Erro no backup", f"Não foi possível criar o backup:\n{e}")
+            return
+        QMessageBox.information(
+            self, "Backup criado",
+            f"Backup salvo com {len(included)} arquivo(s):\n{', '.join(included) or 'nenhum'}"
+            f"\n\n{dest}")
+
+    def _restore_backup(self):
+        src, _ = QFileDialog.getOpenFileName(
+            self, "Restaurar backup", "", "Arquivo ZIP (*.zip)")
+        if not src:
+            return
+        if not ask_yes_no(
+            self, "Restaurar backup",
+            "Isto substituirá biblioteca, grifos, histórico e preferências locais.\n\n"
+            "Continuar?"):
+            return
+        try:
+            restored = backup.restore_backup(src)
+        except Exception as e:
+            QMessageBox.critical(self, "Erro ao restaurar", f"Backup inválido ou corrompido:\n{e}")
+            return
+        QMessageBox.information(
+            self, "Backup restaurado",
+            f"{len(restored)} arquivo(s) restaurado(s).\nReinicie o aplicativo para recarregar tudo.")
+
+    def _set_sleep_timer(self, minutes: int):
+        if minutes <= 0:
+            self._sleep_timer.stop()
+            self._sleep_end_time = None
+            self.topbar.set_sleep_remaining(0)
+            self.transport.show_status("Temporizador de sono desligado.", False)
+            return
+        self._sleep_end_time = time.time() + minutes * 60
+        self._sleep_timer.start(minutes * 60 * 1000)
+        self.topbar.set_sleep_remaining(minutes)
+        self.transport.show_status(f"Temporizador de sono: pausa em {minutes} min.", False)
+
+    def _on_sleep_timeout(self):
+        self._sleep_end_time = None
+        self.topbar.set_sleep_remaining(0)
+        if not self.player.is_paused:
+            self._toggle_play()
+        self.transport.show_status("Temporizador de sono concluído — leitura pausada.", False)
 
     # ──────────────────────────────────────────────────────────────
     # BIBLIOTECA
@@ -717,6 +819,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     def _on_files_dropped(self, paths: list):
         for p in paths:
             lib.add(p)
+        self._refresh_lib()
+
+    def _on_shelf_changed(self, path: str, shelf: str):
+        lib.set_shelf(path, shelf)
         self._refresh_lib()
 
     def _on_lib_changed(self):
@@ -912,12 +1018,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.player.quit()
         if self.renderer:
             self.renderer.close()
-        from config import TEMP_DIR
-        try:
-            if TEMP_DIR.exists():
-                shutil.rmtree(TEMP_DIR)
-        except Exception:
-            pass
         try:
             self._geo_file.write_text("qt:" + bytes(self.saveGeometry().toHex()).decode("ascii"))
         except Exception:

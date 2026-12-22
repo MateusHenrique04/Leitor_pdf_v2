@@ -1,7 +1,7 @@
  # -*- mode: python ; coding: utf-8 -*-
 #
 # Build: pyinstaller main.spec
-# Gera dist/main.exe — NÃO commite dist/ nem build/ (ver .gitignore).
+# Gera dist/LerComigo.exe — NÃO commite dist/ nem build/ (ver .gitignore).
 #
 # `langdetect` carrega arquivos de dados (perfis de idioma) via pkgutil,
 # que o PyInstaller não detecta sozinho por análise estática — sem

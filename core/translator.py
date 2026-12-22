@@ -17,43 +17,28 @@ from __future__ import annotations
 import json
 import logging
 import re
-import threading
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
-from collections import OrderedDict
+
+from core.http_cache import (
+    DEFAULT_USER_AGENT,
+    NetworkError,
+    TTLLRUCache,
+    http_get,
+    make_session,
+)
 
 log = logging.getLogger(__name__)
 
-try:
-    import requests as _requests
-    _SESSION = _requests.Session()
-    _SESSION.headers.update({
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/124.0.0.0 Safari/537.36"
-        ),
-        "Accept": "application/json,text/plain,*/*",
-    })
-    _HAS_REQUESTS = True
-except ImportError:
-    _HAS_REQUESTS = False
-
 _UA_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
+    "User-Agent": DEFAULT_USER_AGENT,
     "Accept": "application/json,text/plain,*/*",
 }
+_SESSION = make_session(_UA_HEADERS)
 
-_trans_cache: OrderedDict[str, tuple[dict | None, float | None]] = OrderedDict()
-_cache_lock = threading.Lock()
 _NEG_CACHE_TTL = 600.0   # 10 minutos
 _CACHE_MAX_SIZE = 500
+_cache = TTLLRUCache(max_size=_CACHE_MAX_SIZE, negative_ttl=_NEG_CACHE_TTL)
+_trans_cache = _cache._data
 _MAX_TEXT_LEN = 1800
 
 _LANG_LABELS = {
@@ -72,7 +57,7 @@ _LANG_LABELS = {
 }
 
 
-class TranslatorNetworkError(Exception):
+class TranslatorNetworkError(NetworkError):
     """Falha de rede (timeout/conexão) ao consultar um backend de tradução."""
 
 
@@ -101,33 +86,14 @@ def _api_lang(code: str | None, default: str = "auto") -> str:
 
 
 def _get(url: str) -> bytes | None:
-    """GET com User-Agent de browser. Lança TranslatorNetworkError em erro de rede."""
-    if _HAS_REQUESTS:
-        try:
-            r = _SESSION.get(url, timeout=8)
-        except (_requests.exceptions.ConnectionError, _requests.exceptions.Timeout) as e:
-            log.warning("Falha de rede ao acessar %s: %s", url, e)
-            raise TranslatorNetworkError(str(e)) from e
-        except Exception as e:
-            log.debug("Erro inesperado ao acessar %s: %s", url, e)
-            return None
-        if r.status_code == 200:
-            return r.content
-        log.debug("%s respondeu HTTP %d", url, r.status_code)
-        return None
-    try:
-        req = urllib.request.Request(url, headers=_UA_HEADERS)
-        with urllib.request.urlopen(req, timeout=8) as r:
-            if r.status == 200:
-                return r.read()
-            log.debug("%s respondeu HTTP %d", url, r.status)
-            return None
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        log.warning("Falha de rede ao acessar %s: %s", url, e)
-        raise TranslatorNetworkError(str(e)) from e
-    except Exception as e:
-        log.debug("Erro inesperado ao acessar %s: %s", url, e)
-        return None
+    """GET com User-Agent de browser via helper compartilhado."""
+    return http_get(
+        url,
+        session=_SESSION,
+        headers=_UA_HEADERS,
+        timeout=8.0,
+        error_cls=TranslatorNetworkError,
+    )
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -250,14 +216,9 @@ def translate(
 
     sl = source_lang or "auto"
     cache_key = f"{sl}:{target_lang}:{cleaned.lower()}"
-    with _cache_lock:
-        cached = _trans_cache.get(cache_key)
-        if cached is not None:
-            value, expires_at = cached
-            if expires_at is None or time.time() < expires_at:
-                _trans_cache.move_to_end(cache_key)
-                return value
-            del _trans_cache[cache_key]
+    found, cached_value = _cache.get(cache_key)
+    if found:
+        return cached_value
 
     network_errors = 0
     attempts = 0
@@ -278,10 +239,7 @@ def translate(
         log.info("Todos os backends de tradução falharam por rede.")
         return {"_network_error": True}
 
-    expires_at = (time.time() + _NEG_CACHE_TTL) if result is None else None
-    with _cache_lock:
-        _trans_cache[cache_key] = (result, expires_at)
-        _trans_cache.move_to_end(cache_key)
-        while len(_trans_cache) > _CACHE_MAX_SIZE:
-            _trans_cache.popitem(last=False)
+    _cache.max_size = _CACHE_MAX_SIZE
+    _cache.negative_ttl = _NEG_CACHE_TTL
+    _cache.set(cache_key, result)
     return result

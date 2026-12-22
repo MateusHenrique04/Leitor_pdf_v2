@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListView,
@@ -92,6 +93,7 @@ def entries_from_library(books: dict) -> list[dict]:
             "total_pages": int(meta.get("total_pages", 0) or 0),
             "finished": bool(meta.get("finished", False)),
             "updated_at": int(meta.get("updated_at", 0) or 0),
+            "shelf": str(meta.get("shelf") or "").strip(),
         })
     return out
 
@@ -259,6 +261,12 @@ class _SortButton(QPushButton):
     def current(self) -> str:
         return self._current
 
+    def set_options(self, options, fallback: str):
+        self._options = tuple(options)
+        if self._current not in self._options:
+            self._current = fallback
+        self._sync_text()
+
     def _sync_text(self):
         self.setText(f"{self._label}: {self._current}  ")
 
@@ -286,6 +294,8 @@ class LibraryView(QWidget):
     remove_requested = Signal(str)
     back_requested = Signal()            # "Continuar lendo"
     files_dropped = Signal(list)         # PDFs arrastados para a janela
+    stats_requested = Signal()           # Estatísticas de leitura
+    shelf_changed = Signal(str, str)     # (path, nome_estante) — "" remove da estante
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -313,11 +323,19 @@ class LibraryView(QWidget):
         self._count = QLabel("")
         self._count.setObjectName("muted")
 
+        stats_btn = QPushButton("Estatísticas")
+        stats_btn.setObjectName("ghost")
+        stats_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        stats_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        stats_btn.setToolTip("Ver tempo total lido e histórico de sessões")
+        stats_btn.clicked.connect(self.stats_requested)
+
         head = QHBoxLayout()
         head.setSpacing(10)
         head.addWidget(title)
         head.addWidget(self._count, 0, Qt.AlignmentFlag.AlignBottom)
         head.addStretch(1)
+        head.addWidget(stats_btn)
 
         seg = QFrame()
         seg.setObjectName("segmented")
@@ -341,6 +359,9 @@ class LibraryView(QWidget):
         self._sort = _SortButton("Ordenar", SORTS, SORTS[0])
         self._sort.chosen.connect(lambda _s: self._rebuild())
 
+        self._shelf_filter = _SortButton("Estante", ("Todas", "Sem estante"), "Todas")
+        self._shelf_filter.chosen.connect(lambda _s: self._rebuild())
+
         self._search = QLineEdit()
         self._search.setPlaceholderText("Buscar livro…  (Ctrl+F)")
         self._search.setClearButtonEnabled(True)
@@ -359,6 +380,7 @@ class LibraryView(QWidget):
         tools = QHBoxLayout()
         tools.setSpacing(10)
         tools.addWidget(seg)
+        tools.addWidget(self._shelf_filter)
         tools.addWidget(self._sort)
         tools.addStretch(1)
         tools.addWidget(self._search)
@@ -457,6 +479,12 @@ class LibraryView(QWidget):
     # — API ——————————————————————————————————————————————
     def set_books(self, entries: list[dict]):
         self._entries = entries
+        shelves = sorted(
+            {e["shelf"] for e in entries if e.get("shelf")},
+            key=str.casefold,
+        )
+        opts = ["Todas", *shelves, "Sem estante"]
+        self._shelf_filter.set_options(opts, "Todas")
         self._rebuild()
 
     def set_current_book(self, title: str | None):
@@ -474,6 +502,7 @@ class LibraryView(QWidget):
 
     def _visible_entries(self) -> list[dict]:
         q = self._search.text().strip().lower()
+        selected_shelf = self._shelf_filter.current()
         res = []
         for e in self._entries:
             if q and q not in e["title"].lower():
@@ -481,6 +510,11 @@ class LibraryView(QWidget):
             if self._filter == "Lendo" and e["finished"]:
                 continue
             if self._filter == "Lidos" and not e["finished"]:
+                continue
+            shelf = e.get("shelf") or ""
+            if selected_shelf == "Sem estante" and shelf:
+                continue
+            if selected_shelf not in ("Todas", "Sem estante") and shelf != selected_shelf:
                 continue
             res.append(e)
         key = self._sort.current()
@@ -494,13 +528,19 @@ class LibraryView(QWidget):
 
     def _subtitle(self, e: dict) -> str:
         if e["finished"]:
-            return "Lido"
-        total = e["total_pages"] or self._page_hint.get(e["path"], 0)
-        if total <= 0:
-            return ""
-        if e["last_page"] > 0:
-            return f"Pág. {e['last_page'] + 1} de {total}"
-        return f"{total} páginas"
+            base = "Lido"
+        else:
+            total = e["total_pages"] or self._page_hint.get(e["path"], 0)
+            if total <= 0:
+                base = ""
+            elif e["last_page"] > 0:
+                base = f"Pág. {e['last_page'] + 1} de {total}"
+            else:
+                base = f"{total} páginas"
+        shelf = e.get("shelf") or ""
+        if shelf and base:
+            return f"{shelf} · {base}"
+        return shelf or base
 
     def _rebuild(self):
         scroll = self._list.verticalScrollBar().value()
@@ -602,9 +642,30 @@ class LibraryView(QWidget):
         if it is None:
             return
         path = it.data(PathRole)
+        entry = next((e for e in self._entries if e["path"] == path), None)
+        current_shelf = (entry.get("shelf") if entry else "") or ""
+        shelves = sorted(
+            {e["shelf"] for e in self._entries if e.get("shelf")},
+            key=str.casefold,
+        )
+
         menu = QMenu(self)
         a_open = menu.addAction("Abrir")
         a_dir = menu.addAction("Mostrar na pasta")
+
+        shelf_menu = menu.addMenu("Mover para estante")
+        shelf_actions = {}
+        for name in shelves:
+            act_s = shelf_menu.addAction(name)
+            act_s.setCheckable(True)
+            act_s.setChecked(name == current_shelf)
+            shelf_actions[act_s] = name
+        if shelves:
+            shelf_menu.addSeparator()
+        a_new_shelf = shelf_menu.addAction("Nova estante…")
+        a_clear_shelf = shelf_menu.addAction("Sem estante")
+        a_clear_shelf.setEnabled(bool(current_shelf))
+
         menu.addSeparator()
         a_rm = menu.addAction("Remover da biblioteca")
         act = menu.exec(self._list.viewport().mapToGlobal(pos))
@@ -612,6 +673,14 @@ class LibraryView(QWidget):
             self.book_selected.emit(path)
         elif act is a_dir:
             _reveal_in_folder(path)
+        elif act in shelf_actions:
+            self.shelf_changed.emit(path, shelf_actions[act])
+        elif act is a_new_shelf:
+            name, ok = QInputDialog.getText(self, "Nova estante", "Nome da estante:")
+            if ok and name.strip():
+                self.shelf_changed.emit(path, name.strip())
+        elif act is a_clear_shelf:
+            self.shelf_changed.emit(path, "")
         elif act is a_rm:
             self.remove_requested.emit(path)
 

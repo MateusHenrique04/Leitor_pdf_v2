@@ -41,7 +41,7 @@ Estrutura principal:
 | `ui/sync_mixin.py` | Login (`Ctrl+L`), consulta remota, envio e aplicação do progresso. |
 | `core/pdf_renderer.py` | Abstrai PyMuPDF (renderização, extração, busca, sumário e seleção de palavras). |
 | `core/tts.py`, `core/player.py`, `core/text.py` | Síntese, reprodução e segmentação do texto. |
-| `core/duration.py`, `core/generation.py`, `core/word_sync.py`, `core/dictionary.py` | Linha do tempo estimada, cancelamento por geração, sincronia por palavra e dicionário. |
+| `core/duration.py`, `core/generation.py`, `core/word_sync.py`, `core/dictionary.py`, `core/translator.py` | Linha do tempo estimada, cancelamento por geração, sincronia por palavra, dicionário e tradução online. |
 | `core/book_key.py` | Calcula e memoiza a chave SHA-256 do PDF. |
 | `core/firebase_sync.py` | Cliente REST de Firebase Auth e Realtime Database. |
 | `data/library.py` | Biblioteca local e progresso por caminho. |
@@ -51,10 +51,7 @@ Estrutura principal:
 
 `ui/app.py` usa uma composição de mixins (`ReadingMixin`, `HighlightsMixin`,
 `SearchMixin`, `DictPopupMixin`, `TocMixin`, `FocusMixin`, `SyncMixin`). Arquivos
-em `core/` e `data/` contêm regras independentes da interface. Os antigos
-`ui/sidebar.py`, `ui/right_panel.py`, `ui/statusbar.py` e `ui/viewer.py`
-permanecem no repositório apenas como código legado não importado pela aplicação
-atual (a biblioteca e o leitor não usam mais painéis laterais).
+em `core/` e `data/` contêm regras independentes da interface.
 
 ## 3. Importacao e identificacao dos PDFs
 
@@ -268,4 +265,4 @@ do encerramento da janela.
 `data/_jsonio.py`, `data/highlights.py`, `data/prefs.py`,
 `library.json`, `sync_session.json`, `book_keys.json` e `tests/`.
 
-Documento atualizado em 21/12/2026.
+Documento atualizado em 22/12/2026.

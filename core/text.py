@@ -1,7 +1,7 @@
 """
 core/text.py — divisão de texto em trechos (chunks) para o TTS.
 
-Antes, ui/controls.py tinha a mesma regex `re.split(r'(?<=[.!?])\\s+|\\n', text)`
+Antes, ui/reading.py (antigo ui/controls.py) tinha a mesma regex `re.split(r'(?<=[.!?])\\s+|\\n', text)`
 repetida em dois lugares (_read_loop e _get_current_chunks), e ela quebra
 em qualquer abreviação ("Dr.", "Sr.", "p. 23", "etc.", "Fig. 3"), em
 números decimais ("3.5") e no meio de reticências usadas como pausa

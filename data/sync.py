@@ -2,7 +2,6 @@
 data/sync.py — progresso de leitura no Firebase.
 Tudo aqui bloqueia na rede: chame SEMPRE de thread de fundo.
 """
-import json
 import logging
 import threading
 import uuid
@@ -11,6 +10,7 @@ from pathlib import Path
 from config import LIBRARY_FILE
 from core.book_key import book_key_cached
 from core.firebase_sync import FirebaseSync
+from data._jsonio import load_json, save_json
 
 log = logging.getLogger(__name__)
 
@@ -20,10 +20,8 @@ _KEYS_FILE = _DIR / "book_keys.json"
 
 
 def _read_session() -> dict:
-    try:
-        return json.loads(_SESSION_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    data = load_json(_SESSION_FILE, {})
+    return data if isinstance(data, dict) else {}
 
 
 class SyncService:
@@ -34,17 +32,18 @@ class SyncService:
         self._fb = FirebaseSync(device_id=self.device_id)
         self._keys: dict[str, str] = {}
         self._keys_lock = threading.Lock()
+        self._session_lock = threading.Lock()
         if not s.get("device_id"):
             self._persist()
 
     def _persist(self):
-        try:
-            _SESSION_FILE.write_text(json.dumps({
+        with self._session_lock:
+            ok = save_json(_SESSION_FILE, {
                 "device_id": self.device_id,
                 "refresh_token": self._refresh_token,
-            }), encoding="utf-8")
-        except OSError as e:
-            log.warning("Sessão de sincronização não salva: %s", e)
+            })
+            if not ok:
+                log.warning("Sessão de sincronização não pôde ser salva.")
 
     @property
     def has_session(self) -> bool:

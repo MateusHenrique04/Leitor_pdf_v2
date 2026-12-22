@@ -28,6 +28,9 @@ usuário fechar o app normalmente para não serem perdidos em um crash.
 `save_to_disk()` continua exposta para quem quiser forçar um flush.
 """
 import copy
+import csv
+import io
+import json
 import logging
 import re
 import shutil
@@ -87,9 +90,20 @@ def _clean_structure(data) -> dict:
 
 def _backup() -> None:
     src = config.HIGHLIGHTS_FILE
-    dst = src.with_suffix(".json.bak")
-    if src.exists() and not dst.exists():
-        shutil.copy2(src, dst)
+    if not src.exists():
+        return
+    # Backup rotativo: mantém até 3 versões (.bak, .bak.1, .bak.2)
+    dst2 = src.with_suffix(".json.bak.2")
+    dst1 = src.with_suffix(".json.bak.1")
+    dst0 = src.with_suffix(".json.bak")
+    try:
+        if dst1.exists():
+            shutil.copy2(dst1, dst2)
+        if dst0.exists():
+            shutil.copy2(dst0, dst1)
+        shutil.copy2(src, dst0)
+    except OSError as e:
+        log.warning("Não foi possível atualizar backup dos grifos: %s", e)
 
 
 def _load() -> dict:
@@ -319,3 +333,36 @@ def to_markdown(title: str, items: list[tuple[int, dict, str]], color_names: dic
         if h.get("note"):
             lines += [f"**Nota:** {h['note']}", ""]
     return "\n".join(lines)
+
+
+def to_json(title: str, items: list[tuple[int, dict, str]], color_names: dict) -> str:
+    """Exporta os grifos do livro em JSON estruturado."""
+    records = []
+    for page, h, text in sorted(items, key=lambda i: (i[0], i[1]["y0"], i[1]["x0"])):
+        records.append({
+            "page": page,
+            "color": color_names.get(h.get("color"), h.get("color", "")),
+            "color_hex": h.get("color", ""),
+            "text": text or "",
+            "note": h.get("note", ""),
+            "created_at": h.get("created_at", ""),
+        })
+    return json.dumps({"title": title, "count": len(records), "highlights": records},
+                      ensure_ascii=False, indent=2)
+
+
+def to_csv(title: str, items: list[tuple[int, dict, str]], color_names: dict) -> str:
+    """Exporta os grifos do livro em CSV (UTF-8)."""
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["livro", "pagina", "cor", "texto", "nota", "criado_em"])
+    for page, h, text in sorted(items, key=lambda i: (i[0], i[1]["y0"], i[1]["x0"])):
+        writer.writerow([
+            title,
+            page,
+            color_names.get(h.get("color"), h.get("color", "")),
+            text or "",
+            h.get("note", ""),
+            h.get("created_at", ""),
+        ])
+    return buf.getvalue()

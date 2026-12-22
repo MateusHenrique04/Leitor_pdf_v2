@@ -1,0 +1,30 @@
+{
+  "rules": {
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": "auth != null && auth.uid == $uid",
+        "books": {
+          "$bookKey": {
+            ".validate": "newData.hasChildren(['lastPage', 'finished', 'updatedAt', 'deviceId'])",
+            "lastPage": {
+              ".validate": "newData.isNumber() && newData.val() >= 0"
+            },
+            "finished": {
+              ".validate": "newData.isBoolean()"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber()"
+            },
+            "deviceId": {
+              ".validate": "newData.isString() && newData.val().length <= 128"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

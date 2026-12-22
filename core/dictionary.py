@@ -15,33 +15,25 @@ import html as html_mod
 import json
 import logging
 import re
-import threading
-import time
 import unicodedata
-from collections import OrderedDict
+import urllib.parse
+
+from core.http_cache import (
+    DEFAULT_USER_AGENT,
+    NetworkError,
+    TTLLRUCache,
+    http_get,
+    make_session,
+)
 
 log = logging.getLogger(__name__)
 
-# Usa requests se disponível (melhor handling de cookies/UA/redirects)
-# Fallback para urllib se não tiver
-try:
-    import requests as _requests
-    _SESSION = _requests.Session()
-    _SESSION.headers.update({
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/124.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    })
-    _HAS_REQUESTS = True
-except ImportError:
-    _HAS_REQUESTS = False
-    import urllib.error
-    import urllib.parse
-    import urllib.request
+_UA_HEADERS = {
+    "User-Agent": DEFAULT_USER_AGENT,
+    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.5",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+}
+_SESSION = make_session(_UA_HEADERS)
 
 try:
     from bs4 import BeautifulSoup
@@ -49,32 +41,14 @@ try:
 except ImportError:
     _HAS_BS4 = False
 
-_UA_HEADERS = {
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/124.0.0.0 Safari/537.36"
-    ),
-    "Accept-Language": "pt-BR,pt;q=0.9",
-}
-
 # Cache de definições já buscadas: chave → (valor, expira_em | None).
-# expira_em None = cacheado para sempre (resultado positivo real, não muda).
-# Resultados negativos ("não encontrado") ficam só _NEG_CACHE_TTL segundos,
-# para não travar permanentemente uma palavra que na verdade existe mas
-# falhou por instabilidade momentânea de um dos backends.
-#
-# Uma clicada por palavra cria uma thread própria (ver ui/dict_popup.py),
-# então o dict global é alterado por várias threads ao mesmo tempo — daí
-# o lock. OrderedDict + limite de tamanho evita crescer sem fim numa
-# sessão longa (política LRU: descarta a entrada mais antiga).
-_dict_cache: OrderedDict[str, tuple[dict | None, float | None]] = OrderedDict()
-_cache_lock = threading.Lock()
 _NEG_CACHE_TTL = 600.0   # 10 minutos
 _CACHE_MAX_SIZE = 500
+_cache = TTLLRUCache(max_size=_CACHE_MAX_SIZE, negative_ttl=_NEG_CACHE_TTL)
+_dict_cache = _cache._data
 
 
-class DictionaryNetworkError(Exception):
+class DictionaryNetworkError(NetworkError):
     """Falha de rede (timeout/conexão) ao consultar um backend de dicionário —
     distinto de "palavra não encontrada", para a UI poder diferenciar as duas
     mensagens (ver core.dictionary.lookup)."""
@@ -101,40 +75,14 @@ def _normalize_slug(word: str) -> str:
 
 
 def _get(url: str) -> bytes | None:
-    """
-    GET com User-Agent de browser.
-    Retorna bytes do corpo em caso de 200, None em outro status HTTP
-    (ex.: 404 → "palavra não encontrada" nesse backend).
-    Lança DictionaryNetworkError em falha de conexão/timeout — quem chama
-    decide se propaga ou tenta o próximo backend.
-    """
-    if _HAS_REQUESTS:
-        try:
-            r = _SESSION.get(url, timeout=6)
-        except (_requests.exceptions.ConnectionError, _requests.exceptions.Timeout) as e:
-            log.warning("Falha de rede ao acessar %s: %s", url, e)
-            raise DictionaryNetworkError(str(e)) from e
-        except Exception as e:
-            log.debug("Erro inesperado ao acessar %s: %s", url, e)
-            return None
-        if r.status_code == 200:
-            return r.content
-        log.debug("%s respondeu HTTP %d", url, r.status_code)
-        return None
-    else:
-        try:
-            req = urllib.request.Request(url, headers=_UA_HEADERS)
-            with urllib.request.urlopen(req, timeout=6) as r:
-                if r.status == 200:
-                    return r.read()
-                log.debug("%s respondeu HTTP %d", url, r.status)
-                return None
-        except (urllib.error.URLError, TimeoutError, OSError) as e:
-            log.warning("Falha de rede ao acessar %s: %s", url, e)
-            raise DictionaryNetworkError(str(e)) from e
-        except Exception as e:
-            log.debug("Erro inesperado ao acessar %s: %s", url, e)
-            return None
+    """GET com User-Agent de browser via helper compartilhado."""
+    return http_get(
+        url,
+        session=_SESSION,
+        headers=_UA_HEADERS,
+        timeout=6.0,
+        error_cls=DictionaryNetworkError,
+    )
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -208,11 +156,7 @@ def _lookup_dicio(word: str) -> dict | None:
 
 def _lookup_wiktionary_pt(word: str) -> dict | None:
     """Wiktionary PT via REST API — fallback quando dicio não encontra."""
-    if _HAS_REQUESTS:
-        url = f"https://pt.wiktionary.org/api/rest_v1/page/definition/{word}"
-    else:
-        import urllib.parse
-        url = f"https://pt.wiktionary.org/api/rest_v1/page/definition/{urllib.parse.quote(word)}"
+    url = f"https://pt.wiktionary.org/api/rest_v1/page/definition/{urllib.parse.quote(word, safe='')}"
 
     raw = _get(url)
     if not raw:
@@ -253,11 +197,7 @@ def _lookup_wiktionary_pt(word: str) -> dict | None:
 
 def _lookup_free_dict(word: str, lang: str) -> dict | None:
     """Free Dictionary API — EN e ES."""
-    if _HAS_REQUESTS:
-        url = f"https://api.dictionaryapi.dev/api/v2/entries/{lang}/{word}"
-    else:
-        import urllib.parse
-        url = f"https://api.dictionaryapi.dev/api/v2/entries/{lang}/{urllib.parse.quote(word)}"
+    url = f"https://api.dictionaryapi.dev/api/v2/entries/{lang}/{urllib.parse.quote(word, safe='')}"
 
     raw = _get(url)
     if not raw:
@@ -338,14 +278,9 @@ def lookup(word: str, detected_lang: str | None = None) -> dict | None:
         return None
 
     cache_key = f"{clean}:{detected_lang}"
-    with _cache_lock:
-        cached = _dict_cache.get(cache_key)
-        if cached is not None:
-            value, expires_at = cached
-            if expires_at is None or time.time() < expires_at:
-                _dict_cache.move_to_end(cache_key)   # LRU: marca como usada recentemente
-                return value
-            del _dict_cache[cache_key]
+    found, cached_value = _cache.get(cache_key)
+    if found:
+        return cached_value
 
     network_errors = 0
     attempts = 0
@@ -376,12 +311,9 @@ def lookup(word: str, detected_lang: str | None = None) -> dict | None:
         log.info("Todos os backends de dicionário falharam por rede para %r.", clean)
         return {"_network_error": True}   # não cacheia — permite nova tentativa
 
-    expires_at = (time.time() + _NEG_CACHE_TTL) if result is None else None
-    with _cache_lock:
-        _dict_cache[cache_key] = (result, expires_at)
-        _dict_cache.move_to_end(cache_key)
-        while len(_dict_cache) > _CACHE_MAX_SIZE:
-            _dict_cache.popitem(last=False)   # descarta a entrada mais antiga
+    _cache.max_size = _CACHE_MAX_SIZE
+    _cache.negative_ttl = _NEG_CACHE_TTL
+    _cache.set(cache_key, result)
     return result
 
 

@@ -1,6 +1,16 @@
 # Análise profunda do código
 
-Data da análise: 12/12/2026
+Data da análise: 12/12/2026 (atualizado em 22/12/2026)
+
+> [!NOTE]
+> Este documento registra uma auditoria de 12/12/2026. Desde então, os
+> seguintes pontos já foram resolvidos no repositório:
+> - `sync_session.json` e `book_keys.json` agora estão protegidos no `.gitignore`;
+> - `ui/viewer.py` (código Tkinter legado) já foi removido do repositório;
+> - `ruff check .` passa sem erros;
+> - a suíte subiu de **122** para **140 testes passando**;
+> - `DOCUMENTACAO_TECNICA.md` e `ADICIONAR_FUNCIONALIDADE.md` já refletem a
+>   arquitetura PySide6 atual (e `ui/app.py` tem atualmente 928 linhas).
 
 ## Resumo executivo
 

@@ -75,6 +75,10 @@ class TopBar(QFrame):
     focus_clicked = Signal()
     auto_collapse_toggled = Signal(bool)
     sync_login_clicked = Signal()
+    stats_clicked = Signal()
+    sleep_timer_selected = Signal(int)  # minutos (0 = desligar)
+    backup_requested = Signal()
+    restore_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -83,6 +87,7 @@ class TopBar(QFrame):
         self._finished = False
         self._focus_active = False
         self._auto_collapse = True
+        self._sleep_remaining_min = 0
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(10, 4, 10, 4)
@@ -217,7 +222,26 @@ class TopBar(QFrame):
             else "Modo foco…  (Ctrl+Shift+F)")
         act_focus.triggered.connect(self.focus_clicked)
 
+        sleep_label = (
+            f"Temporizador de sono ({self._sleep_remaining_min} min)"
+            if self._sleep_remaining_min > 0
+            else "Temporizador de sono"
+        )
+        sleep_menu = menu.addMenu(sleep_label)
+        for mins in (15, 30, 45, 60):
+            act = sleep_menu.addAction(f"{mins} minutos")
+            act.triggered.connect(lambda _=False, m=mins: self.sleep_timer_selected.emit(m))
+        if self._sleep_remaining_min > 0:
+            sleep_menu.addSeparator()
+            sleep_menu.addAction("Desligar temporizador").triggered.connect(
+                lambda: self.sleep_timer_selected.emit(0)
+            )
+
         menu.addSeparator()
+        menu.addAction("Estatísticas de leitura…").triggered.connect(self.stats_clicked)
+        backup_menu = menu.addMenu("Backup dos dados")
+        backup_menu.addAction("Fazer backup (.zip)…").triggered.connect(self.backup_requested)
+        backup_menu.addAction("Restaurar backup (.zip)…").triggered.connect(self.restore_requested)
         auto = menu.addAction("Compactar a barra de reprodução ao ler")
         auto.setCheckable(True)
         auto.setChecked(self._auto_collapse)
@@ -289,6 +313,9 @@ class TopBar(QFrame):
 
     def set_auto_collapse(self, on: bool):
         self._auto_collapse = on
+
+    def set_sleep_remaining(self, minutes: int):
+        self._sleep_remaining_min = max(0, int(minutes))
 
     def set_reading_active(self, active: bool):
         self._reading_btn.setChecked(active)
