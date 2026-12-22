@@ -594,21 +594,19 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._apply_reading_mode(animate=True)
 
     def _apply_reading_mode(self, animate: bool = False):
-        """Modo leitura manual (Tab): a barra superior sai de cena e a página
-        ganha a altura toda; encostar o mouse na borda de cima a traz de volta.
-        É independente do recolhimento automático, que é temporário."""
+        """A barra superior permanece sempre visível durante a leitura."""
         self._collapse_timer.stop()
-        self.top_dock.set_open(not self._reading_mode, animate)
-        self.top_handle.setVisible(self._reading_mode)
+        self.top_dock.set_open(True, animate)
+        self.top_handle.hide()
         self.transport.set_compact(False, animate)
         self.topbar.set_reading_active(self._reading_mode)
 
     # ──────────────────────────────────────────────────────────────
-    # RECOLHIMENTO AUTOMÁTICO (barras encolhem sozinhas durante a leitura)
+    # RECOLHIMENTO AUTOMÁTICO (barra de reprodução compacta ao ler)
     # ──────────────────────────────────────────────────────────────
 
     def _auto_collapse_allowed(self) -> bool:
-        return ((self._pref_auto_collapse or self._reading_mode)
+        return (self._pref_auto_collapse
                 and self.renderer is not None and not self._library_visible())
 
     def _schedule_auto_collapse(self):
@@ -628,12 +626,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 or QApplication.mouseButtons() != Qt.MouseButton.NoButton):
             self._collapse_timer.start()
             return
-        # No modo leitura, a barra superior que foi reaberta pela borda volta a
-        # sumir quando o mouse retorna ao PDF.
-        if (self._reading_mode and self.top_dock.is_open()
-                and not (self.top_dock.isVisible() and self._cursor_over(self.top_dock))):
-            self.top_dock.set_open(False)
-            self.top_handle.show()
         if self._pref_auto_collapse and not self._cursor_over(self.transport):
             self.transport.set_compact(True)
 
@@ -652,8 +644,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         """Devolve as barras (sem livro aberto, ou ao desligar a opção)."""
         self._collapse_timer.stop()
         self.transport.set_compact(False)
-        if self._reading_mode:
-            return
         self.top_handle.hide()
         self.top_dock.set_open(True)
 
