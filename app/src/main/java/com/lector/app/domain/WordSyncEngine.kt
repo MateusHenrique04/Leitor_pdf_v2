@@ -6,8 +6,39 @@ data class WordRect(val x0: Float, val y0: Float, val x1: Float, val y1: Float)
 /** Palavra da página: forma normalizada (chave de comparação) + retângulo. Equivale a word_rects() do desktop. */
 data class PageWord(val norm: String, val rect: WordRect) {
     companion object {
+        /** Travessões (—, –, ‒, ―): no PDF costumam vir colados às palavras ("it”—I"), mas o TTS fala separado. */
+        private val DASH = Regex("[\u2012\u2013\u2014\u2015]")
+
         fun from(box: WordBox) = PageWord(normalizeWord(box.text), WordRect(box.x0, box.y0, box.x1, box.y1))
-        fun fromAll(boxes: List<WordBox>) = boxes.map { from(it) }
+
+        fun fromAll(boxes: List<WordBox>) = boxes.flatMap { split(it) }
+
+        /**
+         * Quebra uma "palavra" do PDF nos travessões: `it”—I` vira `it` e `I`, cada uma com um pedaço do
+         * retângulo proporcional ao nº de caracteres. Sem isso, "it" casava parcialmente com "iti" e o "I"
+         * seguinte pulava para o próximo "I" exato da linha. Pedaços só de pontuação são descartados.
+         */
+        fun split(box: WordBox): List<PageWord> {
+            if (!DASH.containsMatchIn(box.text)) return listOf(from(box))
+            val total = box.text.length.coerceAtLeast(1)
+            val charW = (box.x1 - box.x0) / total
+            val out = ArrayList<PageWord>()
+            var start = 0
+            fun emit(end: Int) {
+                if (end > start) {
+                    val norm = normalizeWord(box.text.substring(start, end))
+                    if (norm.isNotEmpty()) {
+                        out.add(PageWord(norm, WordRect(box.x0 + start * charW, box.y0, box.x0 + end * charW, box.y1)))
+                    }
+                }
+            }
+            for (m in DASH.findAll(box.text)) {
+                emit(m.range.first)
+                start = m.range.last + 1
+            }
+            emit(box.text.length)
+            return out.ifEmpty { listOf(from(box)) }
+        }
     }
 }
 
@@ -34,7 +65,7 @@ object WordSync {
     const val PAGE_END_WINDOW = WORD_LOOKAHEAD
 
     /** Tolerância (pt) para considerar dois retângulos na mesma linha. */
-    const val LINE_TOLERANCE_PT = 3f
+    const val LINE_TOLERANCE_PT = 6f
 
     /** Próxima ocorrência de [word] a partir de [start], dentro da janela. -1 se não achar. */
     fun matchForward(pageWords: List<String>, word: String, start: Int): Int {
@@ -73,7 +104,12 @@ object WordSync {
     fun mergeRectsByLine(rects: List<WordRect>, tol: Float = LINE_TOLERANCE_PT): List<WordRect> {
         val lines = ArrayList<WordRect>()
         for (r in rects) {
-            val i = lines.indexOfFirst { kotlin.math.abs(it.y0 - r.y0) <= tol }
+            val rCenter = (r.y0 + r.y1) / 2f
+            val i = lines.indexOfFirst {
+                val itCenter = (it.y0 + it.y1) / 2f
+                val minHeight = minOf(it.y1 - it.y0, r.y1 - r.y0).coerceAtLeast(1f)
+                kotlin.math.abs(itCenter - rCenter) <= minHeight * 0.5f || kotlin.math.abs(it.y0 - r.y0) <= tol
+            }
             if (i >= 0) {
                 val ln = lines[i]
                 lines[i] = WordRect(minOf(ln.x0, r.x0), minOf(ln.y0, r.y0), maxOf(ln.x1, r.x1), maxOf(ln.y1, r.y1))
@@ -118,13 +154,29 @@ class WordSyncEngine(private val pageWords: (pageIndex: Int) -> List<PageWord>) 
         if (anchor >= 0) cur = anchor
 
         val out = ArrayList<SyncedWord>(timings.size)
+        // Sobra de uma palavra do PDF que casou só pelo começo (duas palavras coladas no PDF, ex.: "doit"):
+        // a palavra falada seguinte é procurada primeiro nessa sobra, para não pular para outra ocorrência.
+        var remainder = ""
+        var remainderIdx = -1
         for ((t, word) in timings.zip(spoken)) {
             var rect: WordRect? = null
             if (word.isNotEmpty()) {
+                if (remainder.isNotEmpty() && (remainder.startsWith(word) || word.startsWith(remainder))) {
+                    rect = current[remainderIdx].rect
+                    remainder = if (remainder.length > word.length) remainder.substring(word.length) else ""
+                    out.add(SyncedWord(t.startSeconds, t.endSeconds, page, rect))
+                    continue
+                }
+                remainder = ""
                 val hit = WordSync.matchForward(norms, word, cur)
                 if (hit >= 0) {
                     rect = current[hit].rect
                     cur = hit + 1
+                    val pw = norms[hit]
+                    if (pw.length > word.length && pw.startsWith(word)) {
+                        remainder = pw.substring(word.length)
+                        remainderIdx = hit
+                    }
                 } else if (page < lastPage && cur >= norms.size - WordSync.PAGE_END_WINDOW) {
                     val next = pageWords(page + 1)
                     val nextNorms = next.map { it.norm }

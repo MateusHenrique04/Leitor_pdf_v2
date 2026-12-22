@@ -2,160 +2,133 @@
 
 ## 1. Objetivo
 
-O Lector é um leitor de arquivos PDF para Android, com biblioteca local, leitura página a página e narração do texto. Este documento descreve a implementação móvel existente e uma arquitetura proposta para sincronizar o avanço de leitura entre o aplicativo mobile e uma futura versão desktop usando Firebase.
+O Lector é um leitor de arquivos PDF para Android, com biblioteca local, leitura página a página, narração por síntese de voz (on-line e em cache offline), destaque sincronizado por palavra e sincronização do progresso de leitura via Firebase.
 
-**Importante:** a versão desktop e a integração com Firebase não estão implementadas neste repositório. A sincronização descrita abaixo é uma proposta técnica, não uma funcionalidade disponível atualmente.
+Este documento descreve o estado atual da implementação Android presente neste repositório, incluindo a integração já implementada com Firebase Authentication e Firebase Realtime Database para interoperar com a versão desktop.
+
+**Observação:** o código da versão desktop não faz parte deste repositório; aqui reside exclusivamente o aplicativo Android.
 
 ## 2. Estado atual do aplicativo Android
 
 ### Tecnologias
 
-- Kotlin e Android SDK; `minSdk` 26, `compileSdk` 34 e Java/Kotlin target 17.
-- Jetpack Compose e Material 3 para a interface.
-- Room (`lector.db`) para persistir os livros e seu progresso.
-- DataStore Preferences (`lector_prefs`) para preferências do aplicativo.
-- PdfRenderer e PdfBox-Android para renderização e extração de texto de PDFs.
-- Media3/ExoPlayer e MediaSessionService para narração.
-- WorkManager para tarefas de download de áudio.
-- OkHttp para comunicação usada pela síntese de voz.
+- Kotlin (`2.0.20`) e Android SDK (`minSdk` 26, `compileSdk` 34, `targetSdk` 34, Java/Kotlin target 17, AGP `8.5.2`).
+- Jetpack Compose e Material 3 para a interface, com suporte a tema claro, escuro e automático do sistema (`ThemeMode`).
+- Room para persistência local em dois bancos separados:
+  - `lector.db` (`LectorDatabase`, versão 2 com `MIGRATION_1_2`) para livros e posições de leitura;
+  - `audio.db` (`AudioDatabase`, versão 1) para trechos de áudio offline e estado de downloads.
+- DataStore Preferences (`lector_prefs`) para preferências do aplicativo (`voice`, `speed`, `download_wifi_only`, `download_charging_only`, `theme_mode`).
+- `SharedPreferences` (`lector_sync`) para sessão de sincronização e identificador local do dispositivo.
+- `PdfRenderer` (renderização de páginas) e `PdfBox-Android` (`2.0.27.0`, extração de texto e geometria das palavras).
+- Media3/ExoPlayer (`1.4.1`) e `MediaSessionService` (`NarrationService`) para narração em primeiro e segundo plano com controles na notificação.
+- WorkManager (`2.9.1`) para downloads de áudio em segundo plano (`BookDownloadWorker`).
+- OkHttp (`4.12.0`) para comunicação WebSocket com o serviço de síntese de voz (Edge TTS) e chamadas REST ao Firebase.
 
-Não há dependências Firebase declaradas atualmente nos arquivos Gradle.
+Não há dependências de SDKs do Firebase declaradas nos arquivos Gradle (`gradle/libs.versions.toml` e `app/build.gradle.kts`): a integração com Firebase é realizada diretamente por HTTP REST sobre OkHttp.
 
 ### Organização por responsabilidades
 
-- `ui/library/`: biblioteca e apresentação dos livros.
-- `ui/reader/`: leitura, renderização, navegação e estado da tela.
-- `ui/downloads/`: interface de downloads de áudio.
-- `data/`: entidades e acesso a dados locais, repositório, banco Room, índice e preferências.
-- `domain/`: regras independentes de interface, como progresso, planejamento de trechos e sincronização de palavras.
-- `pdf/`: acesso e renderização do conteúdo PDF.
-- `player/`: motor e serviço de narração.
-- `download/`: gerenciamento de downloads e cache de áudio.
-- `tts/`: comunicação e protocolo de síntese de voz.
+- `ui/library/`: biblioteca, importação/remoção de PDFs e diálogo de login (`LibraryScreen`, `LibraryViewModel`, `SyncLoginDialog`).
+- `ui/reader/`: leitura, renderização em canvas, zoom/pan, destaque de palavras, controles de narração e prompt de sincronização (`ReaderScreen`, `ReaderViewModel`, `PageCanvas`, `PageViewState`).
+- `ui/downloads/`: folha inferior de voz, diagnóstico de texto e gerenciamento de downloads offline (`AudioSheet`, `DownloadsViewModel`).
+- `ui/theme/`: menu de seleção de tema e acesso às ações de conta da sincronização (`ThemeModeMenu`).
+- `data/`: entidades, DAO, repositório, bancos Room, índice em arquivo, chave SHA-256 e preferências (`BookEntity`, `BookDao`, `BookRepository`, `LectorDatabase`, `BookIndexStore`, `BookKey`, `LectorPrefs`), além do subpacote `data/audio/` (`AudioDatabase`, `AudioDao`, `AudioEntities`).
+- `domain/`: regras independentes de interface, como progresso (`ReadingProgress`), planejamento de trechos (`ChunkPlanner`, `BookIndexer`, `BookIndexCodec`), limpeza/divisão de texto, sincronização palavra a áudio (`WordSyncEngine`, `WordClock`, `HighlightBuilder`), políticas de renderização/cache (`RenderPolicy`, `RevealPolicy`, `CachePolicy`) e lista de vozes (`Voices`).
+- `pdf/`: abertura/renderização (`PdfPageRenderer`), extração de texto (`PdfEngine`) e ferramenta de diagnóstico (`TextProbe`).
+- `player/`: motor de narração (`NarrationEngine`) e serviço de mídia (`NarrationService`).
+- `download/`: orquestração de downloads paralelos, cache em disco e notificações (`BookDownloader`, `BookDownloadWorker`, `DownloadManager`, `RoomDownloadStore`, `EdgeSynthesizer`, `AudioFiles`, `DownloadNotifications`, `DownloadActionReceiver`).
+- `tts/`: cliente WebSocket, DRM e protocolo Edge TTS (`EdgeTtsClient`, `EdgeProtocol`, `EdgeDrm`, `EdgeTransport`, `MiniJson`).
+- `sync/`: cliente REST do Firebase (`FirebaseRest`), gerenciador de sincronização (`SyncManager`) e persistência de sessão/dispositivo (`SyncStore`).
 
-A navegação atual alterna entre biblioteca e leitor pela `MainActivity`.
+A navegação atual alterna entre biblioteca e leitor por estado na `MainActivity`.
 
 ### Persistência local
 
-A entidade `BookEntity`, armazenada em Room, contém:
+#### Banco da biblioteca (`lector.db`, `LectorDatabase` v2)
+
+A entidade `BookEntity` (tabela `books`, índice único em `uri`) contém:
 
 | Campo | Significado |
 |---|---|
-| `id` | UUID criado localmente para o registro do livro |
+| `id` | UUID criado localmente para o registro do livro (usado também pelo cache de índice e áudio) |
 | `uri` | URI local do PDF concedida pelo Storage Access Framework |
-| `title` | Título apresentado na biblioteca |
+| `title` | Título apresentado na biblioteca (derivado do nome do arquivo via `BookTitle`) |
 | `totalPages` | Quantidade de páginas |
 | `lastPage` | Última página salva, com índice começando em zero |
 | `lastChunkIndex` | Índice local do trecho de narração dentro da página |
 | `finished` | Indicador de conclusão |
-| `addedAt` | Data de inclusão na biblioteca |
-| `lastOpenedAt` | Data da última abertura/atualização da posição |
+| `addedAt` | Data de inclusão na biblioteca (epoch ms) |
+| `lastOpenedAt` | Data da última abertura/atualização (epoch ms) |
+| `bookKey` | Hash SHA-256 do conteúdo do PDF em hexadecimal minúsculo (`null` até ser calculado) |
+| `positionUpdatedAt` | Timestamp local (ms, default `0`) da última gravação de posição (`updatePosition`) |
 
-A URI depende do dispositivo e das permissões locais do Android: ela não é uma referência que a versão desktop possa usar. O PDF não é copiado para o Firebase pelo código atual.
+A URI depende do dispositivo e das permissões persistentes do SAF no Android, não sendo compartilhada com outras plataformas. O arquivo PDF em si não é enviado à nuvem.
 
-A posição é salva ao navegar manualmente e durante a narração. Ao abrir o livro, o leitor restaura `lastPage`; para retomar narração, usa `lastPage` e `lastChunkIndex`. A página usa índice base zero internamente e é exibida ao usuário começando em um. `ReadingProgress` calcula percentual e rótulo de progresso.
+A posição é salva via `BookRepository.savePosition` durante a navegação manual (`ReaderViewModel.showPage`) e durante a narração (`NarrationEngine`). Ao abrir o livro, o leitor restaura `lastPage`; ao retomar a narração na mesma página salva, utiliza `lastPage` e `lastChunkIndex`. Internamente, a página usa índice base zero e é exibida ao usuário começando em um (`ReadingProgress`).
 
-As preferências atuais ficam no DataStore e incluem voz, velocidade, restrições de Wi-Fi e carregamento para downloads. Elas não são sincronizadas.
+#### Cache de índice, áudio offline e preferências
 
-## 3. Requisito de sincronização mobile–desktop
+- **Índice de narração (`BookIndexStore`):** gravado atomicamente em `filesDir/index/{bookId}.v{VERSION}.idx` e removido ao excluir o livro.
+- **Áudio offline (`audio.db` + `AudioFiles`):** `AudioChunkEntity` indexa trechos por `(bookId, voice, plannerVersion, chunkIndex)` com MP3 em `filesDir/tts/{bookId}/{voz}/{índice}.mp3` e tempos de palavras serializados (`TimingsCodec`); `DownloadJobEntity` acompanha pedidos de download por `(bookId, voice)`.
+- **Preferências (`LectorPrefs` em `lector_prefs`):** `voice` (padrão `pt-BR-AntonioNeural`; opções `Antonio`, `Guy` e `Alvaro`), `speed` (0.5x a 2.5x), `download_wifi_only`, `download_charging_only` e `theme_mode` (`SYSTEM`, `LIGHT`, `DARK`).
+- **Sessão de sincronização (`SyncStore` em `lector_sync`):** armazena `device_id` (aleatório, formato `android-<8 hex>`), `email` e `refresh_token`. A senha do usuário nunca é persistida.
 
-O estado mínimo a sincronizar é o progresso por usuário e por livro:
-
-- identidade estável do livro;
-- última página (`lastPage`, base zero);
-- trecho de narração (`lastChunkIndex`), se relevante para retomar áudio;
-- indicador de conclusão;
-- data/hora da atualização;
-- identificação do dispositivo que enviou a atualização, útil para resolução de conflitos.
-
-O título e a quantidade de páginas podem ser metadados auxiliares, mas não devem ser usados isoladamente para identificar um livro. Preferências e dados de áudio podem ser avaliados em uma etapa posterior.
+## 3. Sincronização mobile–desktop (implementação atual com Firebase)
 
 ### Identificação do livro entre plataformas
 
-O UUID atual é gerado localmente ao adicionar um PDF. Portanto, o mesmo arquivo importado no Android e no desktop pode receber UUIDs diferentes. Não se deve presumir que `BookEntity.id` já seja uma chave compartilhada.
+Como `BookEntity.id` é um UUID gerado localmente ao importar o PDF, o mesmo arquivo no Android e no desktop teria IDs distintos. Para identificar o mesmo livro nas duas plataformas:
 
-Antes de sincronizar, as duas versões precisam derivar ou receber o mesmo `bookKey`. Opções, em ordem de preferência:
+- `BookKey.compute` lê o stream do PDF via `ContentResolver` e calcula o **SHA-256** do arquivo em hexadecimal minúsculo.
+- `BookRepository.ensureBookKey` calcula essa chave na primeira operação de sincronização daquele livro e a grava em `BookEntity.bookKey` para evitar recálculo nas execuções seguintes.
 
-1. Identificador comum de catálogo, quando disponível e confiável.
-2. Hash criptográfico do conteúdo do arquivo (por exemplo, SHA-256), calculado localmente em cada plataforma.
-3. Associação manual entre registros, caso PDFs equivalentes tenham bytes diferentes.
+PDFs equivalentes com bytes idênticos produzem o mesmo `bookKey` entre Android e desktop; arquivos reexportados com bytes diferentes geram chaves distintas (não há associação manual implementada).
 
-Título, nome de arquivo e número de páginas podem ajudar na interface de associação, mas são insuficientes para uma correspondência automática segura. PDFs reexportados ou alterados podem ter hashes distintos mesmo representando a mesma obra.
+### Serviços e estrutura no Firebase
 
-## 4. Arquitetura recomendada com Firebase
+A sincronização implementada em `sync/` usa duas APIs REST do Firebase diretamente via OkHttp (`FirebaseRest`), configuradas em `FirebaseConfig`:
 
-### Serviços
+1. **Firebase Authentication (REST):**
+   - Login por e-mail e senha via `identitytoolkit.googleapis.com/v1/accounts:signInWithPassword`.
+   - Renovação automática de `idToken` via `securetoken.googleapis.com/v1/token` usando o `refreshToken` salvo no `SyncStore`.
+   - Não há tela de criação de conta no app Android; espera-se a mesma conta já utilizada no aplicativo desktop.
 
-- **Firebase Authentication:** autenticar a pessoa e obter um UID estável. Não usar apenas identificadores anônimos do dispositivo se o objetivo é a sincronização entre dispositivos.
-- **Cloud Firestore:** armazenar metadados sincronizáveis e posições de leitura em documentos associados ao UID.
-- **Persistência local:** manter Room no Android como cache e permitir leitura offline. A versão desktop deve manter seu armazenamento local equivalente.
-- **Camada de sincronização:** componente de domínio/dados responsável por observar alterações locais, enviar atualizações e aplicar mudanças remotas. No Android, tarefas adiáveis podem ser executadas com WorkManager; a tela pode sincronizar ao abrir, ao salvar progresso e quando a conexão voltar.
+2. **Firebase Realtime Database (REST):**
+   - Estrutura de nó único por usuário e `bookKey`:
 
-Uma estrutura conceitual no Firestore:
-
-```text
-users/{uid}/books/{bookKey}
-  title: string                 // metadado opcional
-  totalPages: number             // metadado opcional
-  createdAt: timestamp           // opcional
-
-users/{uid}/books/{bookKey}/progress/{deviceId}
-  lastPage: number               // índice base zero
-  lastChunkIndex: number         // índice do trecho na página; opcional
-  finished: boolean
-  updatedAt: timestamp
-  clientUpdatedAt: timestamp     // diagnóstico/ordenação offline, se necessário
-  appVersion: string             // opcional
+```json
+users/{uid}/books/{bookKey}: {
+  "lastPage": 0,
+  "finished": false,
+  "updatedAt": 1700000000000,
+  "deviceId": "android-1a2b3c4d"
+}
 ```
 
-Separar progresso por dispositivo preserva as atualizações concorrentes em vez de sobrescrever imediatamente a posição de outro dispositivo. O `deviceId` deve ser um identificador aleatório próprio do aplicativo, não um identificador de hardware. A interface pode selecionar a posição mais recente para retomar e, se houver conflito relevante, oferecer a escolha entre posições.
+- `lastPage`: inteiro base zero (mesma convenção do desktop).
+- `finished`: booleano de conclusão.
+- `updatedAt`: preenchido no envio com o server timestamp do Realtime Database (`{".sv": "timestamp"}`).
+- `deviceId`: identificador aleatório próprio da instalação (`SyncStore.deviceId`).
 
-Se for adotado um único documento de progresso em vez de documentos por dispositivo, definir explicitamente a regra de conflito e cobrir o caso de gravações offline que chegam depois de uma posição mais recente. Um `updatedAt` do cliente pode sofrer diferença de relógio; um timestamp do servidor é confiável após a gravação, mas não representa por si só o momento original de uma edição feita offline. A estratégia precisa ser testada com dois dispositivos e reconexão fora de ordem.
+### Fluxo implementado no código Android
 
-### Fluxo de sincronização
+1. **Autenticação na biblioteca:** no menu de três pontos (`ThemeModeMenu`) da `LibraryScreen`, o usuário pode entrar com e-mail e senha (`SyncLoginDialog` → `LibraryViewModel.syncLogin` → `SyncManager.login`) ou desconectar (`syncLogout`).
+2. **Retenção inicial ao abrir o livro (`hold`):** quando `ReaderViewModel` abre um livro e `sync.isLoggedIn` é verdadeiro, `startSyncCheck` chama `sync.hold(bookId)` para bloquear envios locais enquanto consulta a nuvem, evitando que uma posição local antiga sobrescreva uma leitura mais recente do outro aparelho.
+3. **Consulta e resolução de conflito (`fetchRemoteIfNewer`):** `SyncManager.fetchRemoteIfNewer` busca `users/{uid}/books/{bookKey}.json` e só retorna um `RemoteProgress` quando todas as condições são atendidas:
+   - `remote.deviceId != store.deviceId` (a atualização veio de outro dispositivo);
+   - `remote.lastPage >= 0` e `remote.lastPage != book.lastPage`;
+   - `remote.updatedAt > book.positionUpdatedAt`.
+4. **Prompt na tela de leitura:** se houver posição remota mais recente, `ReaderScreen` exibe um `AlertDialog` informando a página (em base 1) salva no outro aparelho:
+   - **Ir para lá (`acceptRemote`):** libera o `hold` sem publicar, navega para a página remota (`goTo`), atualiza o Room local e dispara o envio normalmente.
+   - **Ficar aqui (`declineRemote`):** libera o `hold` com `publish = true`, enviando imediatamente a página local para prevalecer na nuvem.
+   - **Sem novidade remota:** libera o `hold` com `publish = true`.
+   - **Falha na consulta (ex.: sem internet):** o `hold` permanece ativo durante a leitura para não sobrescrever a posição remota às cegas, sendo liberado sem publicação no `onCleared()`.
+5. **Envio automático durante a leitura e narração:** toda gravação em `BookRepository.savePosition` aciona `SyncManager.onPositionSaved(bookId, page)`. O gerenciador aplica debounce de 2 segundos (`DEBOUNCE_MS = 2_000L`), ignora páginas repetidas em relação ao último envio em memória (`lastSentPage`), garante `bookKey` e sessão válida e executa `PUT` em segundo plano (`Dispatchers.IO`). Erros de rede registram aviso em log sem interromper a leitura nem perder o progresso local.
 
-1. O usuário autentica-se no mobile e no desktop com a mesma conta Firebase.
-2. Cada plataforma importa/localiza seu PDF e calcula ou associa o `bookKey`.
-3. Ao alterar a página ou a posição de narração, a aplicação salva primeiro no armazenamento local.
-4. A camada de sincronização registra a alteração pendente e tenta enviá-la ao Firestore. Falha de rede não deve impedir a leitura nem apagar o progresso local.
-5. Ao iniciar ou reconectar, o cliente busca as posições remotas daquele usuário e compara os registros locais/remotos segundo a regra de conflito definida.
-6. Uma posição remota só é aplicada ao livro local correspondente; não se altera a URI local nem se substitui o arquivo PDF.
-7. Uma exclusão da biblioteca deve ter comportamento definido. Se a remoção também precisar refletir entre dispositivos, usar uma exclusão lógica/tombstone sincronizada, em vez de simplesmente apagar o documento local.
+## 4. Limitações atuais e pontos pendentes
 
-### Segurança e privacidade
-
-- Exigir autenticação para ler e escrever dados do usuário.
-- Configurar Security Rules para que `users/{uid}` só seja acessível pelo usuário autenticado com o mesmo UID.
-- Validar tipos e limites dos campos (por exemplo, página não negativa e compatível com `totalPages` quando conhecido).
-- Não colocar credenciais de serviço ou segredos administrativos no aplicativo mobile ou desktop.
-- Não enviar o PDF, URI local, texto extraído, áudio baixado ou conteúdo privado ao Firestore sem requisito explícito e consentimento. O escopo proposto sincroniza somente metadados e progresso.
-- Considerar regras de retenção e exclusão de dados da conta.
-
-## 5. Pontos de integração no código Android
-
-1. Introduzir um modelo de progresso sincronizável separado do modelo local `BookEntity`, para não expor `uri` ou detalhes internos do Room ao Firestore.
-2. Adicionar uma implementação de sincronização Firebase atrás de uma interface no módulo `data/`; manter `BookRepository` como fronteira para a tela e para o domínio.
-3. Atualizar o progresso local e marcar a sincronização como pendente no mesmo fluxo de gravação. Para maior resiliência, persistir a fila/outbox localmente em Room, evitando perder alterações se o processo encerrar antes do envio.
-4. Sincronizar metadados de progresso, nunca o UUID local como chave compartilhada sem uma etapa explícita de associação.
-5. Aplicar atualizações remotas com uma operação local que não as reenvie como se fossem novas alterações locais (ou use origem/revisão para evitar ciclos).
-6. Adicionar configuração do Firebase por ambiente e dependências apenas quando a integração for iniciada. Os arquivos atuais não configuram Firebase.
-7. Implementar os mesmos campos, semântica de índices e política de conflito no aplicativo desktop.
-
-## 6. Decisões necessárias antes da implementação
-
-- Como identificar obras equivalentes entre arquivos potencialmente diferentes.
-- Se a sincronização é automática ou se o usuário pode escolher quando sincronizar.
-- Qual posição vence quando mobile e desktop avançam em paralelo ou ficam offline.
-- Se sincronizar somente progresso ou também título, biblioteca, preferências e conclusão.
-- O que significa “remover livro”: remover apenas do dispositivo ou de todos os dispositivos.
-- Qual provedor de autenticação Firebase será usado e como a conta será compartilhada entre plataformas.
-
-## 7. Critérios de aceite sugeridos
-
-- Um avanço salvo no mobile aparece no desktop autenticado na mesma conta, e vice-versa.
-- O índice de página é interpretado igualmente nas duas plataformas (zero internamente).
-- A posição permanece disponível após reiniciar o aplicativo e durante uso offline.
-- Uma falha de rede não bloqueia a leitura nem elimina uma atualização local ainda não enviada.
-- Alterações concorrentes e sincronização fora de ordem não causam regressão silenciosa sem uma regra de conflito definida.
-- Livros não correspondentes não recebem progresso um do outro.
-- As regras Firebase impedem que um usuário acesse ou altere o progresso de outro.
+- **Escopo dos dados sincronizados:** apenas `lastPage`, `finished`, `updatedAt` e `deviceId` são enviados/lidos no Realtime Database. `lastChunkIndex`, metadados (`title`, `totalPages`), exclusões de livros, arquivos PDF, áudios baixados e preferências (`LectorPrefs`) permanecem exclusivamente locais.
+- **Indicador `finished`:** o campo existe no `BookEntity`, no `BookDao.setFinished` e no payload do `FirebaseRest`, mas atualmente nenhuma ação de interface ou leitor altera `finished` para `true` no app Android.
+- **Resiliência offline (outbox):** não há fila persistente em Room nem agendamento via WorkManager para reenviar alterações quando o dispositivo fica offline durante a leitura; se o `PUT` falhar, a posição permanece salva apenas localmente até uma nova mudança de página ou reabertura do livro com conexão.
+- **Associação entre arquivos distintos:** se o PDF tiver bytes diferentes entre desktop e Android (ex.: reexportado), o SHA-256 será diferente e não haverá correspondência automática nem interface de associação manual.
+- **Configuração e segurança no projeto Firebase:** as regras de segurança do Realtime Database (garantindo acesso restrito a `auth.uid == $uid` e validação de campos/timestamp) devem estar configuradas no console do Firebase. As chaves cliente atuais (`API_KEY` e `DB_URL`) estão definidas em `FirebaseConfig` (`FirebaseRest.kt`).

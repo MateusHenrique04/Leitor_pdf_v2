@@ -121,6 +121,15 @@ class PageViewState(initialZoom: Float = 1f, initialFit: FitMode = FitMode.WIDTH
     /** Largura do conteúdo em pixels (para decidir se dá para arrastar na horizontal). */
     fun contentWidthPx(): Float = PageLayout.contentSize(pageSize.width, scale)
 
+    /** Converte coordenadas de toque na tela em pontos PDF (x, y). */
+    fun screenToPdfPoint(screenOffset: Offset): Offset? {
+        val s = scale
+        if (s <= 0f) return null
+        val pdfX = (screenOffset.x - offset.x) / s - PageLayout.MARGIN_PT
+        val pdfY = (screenOffset.y - offset.y) / s - PageLayout.MARGIN_PT
+        return Offset(pdfX, pdfY)
+    }
+
     private fun viewportCenter() = Offset(viewport.width / 2f, viewport.height / 2f)
 
     private fun clamp(o: Offset, s: Float) = Offset(

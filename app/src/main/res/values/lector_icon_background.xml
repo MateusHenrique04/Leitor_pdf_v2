@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Cor de fundo do ícone do app. Para mudar a cor do ícone, troque só este valor. -->
+    <color name="lector_icon_background">#2B3A67</color>
+</resources>

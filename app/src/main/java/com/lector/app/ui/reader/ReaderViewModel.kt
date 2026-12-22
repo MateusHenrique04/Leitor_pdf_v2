@@ -36,6 +36,9 @@ import com.lector.app.pdf.PdfPageRenderer
 import com.lector.app.pdf.TextProbe
 import com.lector.app.domain.SizedLruCache
 import com.lector.app.domain.TextCleaner
+import com.lector.app.domain.MlKitTranslator
+import com.lector.app.domain.TranslationUiState
+import com.google.mlkit.nl.translate.TranslateLanguage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -389,6 +392,89 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
     fun dismissProbe() {
         probeJob?.cancel()
         _probe.value = null
+    }
+
+    // --- Tradução de texto com Google ML Kit ---
+    private val _translationState = MutableStateFlow<TranslationUiState>(TranslationUiState.Idle)
+    val translationState: StateFlow<TranslationUiState> = _translationState.asStateFlow()
+
+    fun translateText(
+        text: String,
+        sourceLang: String = TranslateLanguage.ENGLISH,
+        targetLang: String = TranslateLanguage.PORTUGUESE
+    ) {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return
+        viewModelScope.launch {
+            _translationState.value = TranslationUiState.Loading("Iniciando tradução...")
+            val result = MlKitTranslator.translate(
+                text = trimmed,
+                sourceLanguage = sourceLang,
+                targetLanguage = targetLang,
+                onProgress = { msg ->
+                    _translationState.value = TranslationUiState.Loading(msg)
+                }
+            )
+            result.onSuccess { translated ->
+                _translationState.value = TranslationUiState.Success(
+                    originalText = trimmed,
+                    translatedText = translated,
+                    sourceLang = sourceLang,
+                    targetLang = targetLang
+                )
+            }.onFailure { err ->
+                _translationState.value = TranslationUiState.Error(err.localizedMessage ?: "Erro ao traduzir.")
+            }
+        }
+    }
+
+    /** Tenta extrair a palavra tocada no PDF e envia para tradução. */
+    fun translateWordAt(page: Int, pdfX: Float, pdfY: Float) {
+        viewModelScope.launch {
+            _translationState.value = TranslationUiState.Loading("Identificando palavra...")
+            val words = try {
+                getEngine().getPageWords(page)
+            } catch (e: Exception) {
+                emptyList()
+            }
+            if (words.isEmpty()) {
+                _translationState.value = TranslationUiState.Error("Nenhum texto encontrado nesta área do PDF.")
+                return@launch
+            }
+
+            val tolerance = 20f
+            val hit = words.find { w ->
+                pdfX >= w.x0 - tolerance && pdfX <= w.x1 + tolerance &&
+                pdfY >= w.y0 - tolerance && pdfY <= w.y1 + tolerance
+            } ?: words.minByOrNull { w ->
+                val cx = (w.x0 + w.x1) / 2f
+                val cy = (w.y0 + w.y1) / 2f
+                val dx = pdfX - cx
+                val dy = pdfY - cy
+                dx * dx + dy * dy
+            }
+
+            if (hit != null && hit.text.isNotBlank()) {
+                val cleanWord = hit.text.trim().trim(' ', '.', ',', ';', ':', '!', '?', '"', '\'', '(', ')', '[', ']', '—', '-')
+                if (cleanWord.isNotBlank()) {
+                    translateText(cleanWord)
+                } else {
+                    _translationState.value = TranslationUiState.Error("Nenhuma palavra selecionada.")
+                }
+            } else {
+                _translationState.value = TranslationUiState.Error("Nenhuma palavra encontrada no local clicado.")
+            }
+        }
+    }
+
+    fun openTranslationDialog() {
+        if (_translationState.value is TranslationUiState.Idle) {
+            _translationState.value = TranslationUiState.Success("", "")
+        }
+    }
+
+    fun dismissTranslation() {
+        _translationState.value = TranslationUiState.Idle
     }
 
     // --- Sincronização: ao abrir, consulta o outro aparelho antes de enviar qualquer coisa. ---

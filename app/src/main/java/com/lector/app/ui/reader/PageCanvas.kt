@@ -73,9 +73,11 @@ fun PageCanvas(
     onSwipePage: (direction: Int) -> Unit,
     modifier: Modifier = Modifier,
     onTap: () -> Unit = {},
+    onLongPress: ((Offset) -> Unit)? = null,
 ) {
     val swipeCallback by rememberUpdatedState(onSwipePage)
     val tapCallback by rememberUpdatedState(onTap)
+    val longPressCallback by rememberUpdatedState(onLongPress)
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     Canvas(
@@ -87,6 +89,7 @@ fun PageCanvas(
                 detectTapGestures(
                     onTap = { tapCallback() },
                     onDoubleTap = { p -> state.markUserInteraction(); if (state.zoom > 1.05f) state.resetView() else state.zoomTo(2.5f, p) },
+                    onLongPress = { p -> longPressCallback?.invoke(p) },
                 )
             }
             .pointerInput(Unit) {

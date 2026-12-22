@@ -166,6 +166,42 @@ class WordSyncEngineTest {
         assertNull(res.words[2].rect)
     }
 
+    // ── travessão colado e palavras coladas no PDF ──
+
+    @Test fun travessaoColadoNaoFazOGrifoPularParaOutroI() {
+        // Como o PDF do print: "it”—I" e "continue—“in" vêm como uma palavra só.
+        val boxes = "Hmm. I could deal with them. “I’ll do it”—I start, and Mike exhales in relief until I continue—“in exchange"
+            .split(" ").let { ws ->
+                var x = 72f
+                ws.map { w -> WordBox(w, x, 72f, x + w.length * 5f, 82f).also { x += w.length * 5f + 4f } }
+            }
+        val pw = PageWord.fromAll(boxes)
+        val eng = WordSyncEngine { if (it == 0) pw else emptyList() }
+        val res = eng.sync(0, 0, timings("I'll do it I start, and Mike exhales in relief until I continue in exchange"), SyncCursor(0, 6))
+        assertTrue(res.words.all { it.rect != null })
+        val iStart = res.words[3].rect!!   // o "I" de "I start"
+        val iUntil = res.words[11].rect!!  // o "I" de "until I continue"
+        assertTrue("o 1º \"I\" devia ficar antes de \"start\"", iStart.x1 < res.words[4].rect!!.x0)
+        assertTrue("os dois \"I\" não podem cair no mesmo lugar", iStart != iUntil)
+    }
+
+    @Test fun splitDivideNoTravessaoEDescartaPontuacao() {
+        val parts = PageWord.split(WordBox("it”—I", 0f, 0f, 50f, 10f))
+        assertEquals(listOf("it", "i"), parts.map { it.norm })
+        assertTrue(parts[0].rect.x1 <= parts[1].rect.x0)
+        assertEquals(listOf("x"), PageWord.split(WordBox("—x", 0f, 0f, 20f, 10f)).map { it.norm })
+    }
+
+    @Test fun palavrasColadasNoPdfUsamASobraAntesDeProcurarAdiante() {
+        // PDF colou "do" + "it"; o TTS fala separado. "it" deve ficar em "doit", não no "it" mais adiante.
+        val p = page("eu doit agora e it depois")
+        val eng = WordSyncEngine { if (it == 0) p else emptyList() }
+        val res = eng.sync(0, 0, timings("eu do it agora"))
+        assertEquals(p[1].rect, res.words[1].rect)
+        assertEquals(p[1].rect, res.words[2].rect)
+        assertEquals(p[2].rect, res.words[3].rect)
+    }
+
     @Test fun proximoTrechoComecaNaPaginaOndeOAnteriorTerminou() {
         val primeiro = duas.sync(0, 1, timings("a frase continua depois na pagina dois ela termina"), SyncCursor(0, 4))
         val segundo = duas.sync(1, 1, timings("agora outro trecho comeca aqui"), primeiro.cursor)

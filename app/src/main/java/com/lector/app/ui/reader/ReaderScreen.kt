@@ -60,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +114,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
         }
     }
     val indexState by vm.indexState.collectAsStateWithLifecycle()
+    val translationState by vm.translationState.collectAsStateWithLifecycle()
     val pageState = rememberSaveable(saver = PageViewState.Saver) { PageViewState() }
     // Acompanha a palavra grifada (a cada palavra: com zoom a página desliza junto; ver RevealPolicy).
     val shown = (uiState as? ReaderUiState.Ready)?.page
@@ -135,7 +135,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     var barsVisible by rememberSaveable { mutableStateOf(true) }
     val lastTouch = remember { LongArray(1) { SystemClock.uptimeMillis() } }
     val showBars = barsVisible || ready == null
-    val autoHide = ready != null && barsVisible && !menuOpen && !themeMenuOpen && !showJump && !showAudio && probe == null
+    val isTranslating = translationState !is com.lector.app.domain.TranslationUiState.Idle
+    val autoHide = ready != null && barsVisible && !menuOpen && !themeMenuOpen && !showJump && !showAudio && probe == null && !isTranslating
     LaunchedEffect(autoHide) {
         if (!autoHide) return@LaunchedEffect
         lastTouch[0] = SystemClock.uptimeMillis()
@@ -196,6 +197,12 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                         highlight = highlight,
                         onSwipePage = { dir -> if (dir > 0) vm.next() else vm.prev() },
                         onTap = toggleBars,
+                        onLongPress = { screenOffset ->
+                            val pdfPoint = pageState.screenToPdfPoint(screenOffset)
+                            if (pdfPoint != null) {
+                                vm.translateWordAt(s.page, pdfPoint.x, pdfPoint.y)
+                            }
+                        },
                     )
             }
 
@@ -205,7 +212,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                     TopAppBar(
                         modifier = Modifier.observeTouches { lastTouch[0] = SystemClock.uptimeMillis() },
                         windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
-                        title = { Text(ready?.title ?: stringResource(R.string.app_name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        title = { Text(ready?.title ?: "Lector", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         navigationIcon = {
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar à biblioteca")
@@ -235,6 +242,10 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                                         DropdownMenuItem(
                                             text = { Text("Tema: ${themeMode.label()}") },
                                             onClick = { menuOpen = false; themeMenuOpen = true },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Traduzir texto...") },
+                                            onClick = { menuOpen = false; vm.openTranslationDialog() },
                                         )
                                     }
                                     // Escolha do tema: Automático, Claro ou Escuro.
@@ -326,6 +337,12 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = vm::dismissProbe) { Text("Fechar") } },
         )
     }
+
+    TranslationSheet(
+        state = translationState,
+        onDismiss = vm::dismissTranslation,
+        onTranslate = vm::translateText,
+    )
 }
 
 /** Faixa fina no topo: progresso ao preparar o livro (1ª vez) ou erro com "Tentar de novo". */

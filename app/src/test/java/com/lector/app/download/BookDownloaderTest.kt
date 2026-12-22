@@ -11,6 +11,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -35,23 +37,32 @@ class BookDownloaderTest {
         val status = ConcurrentHashMap<Int, String>()
         val attempts = ConcurrentHashMap<Int, Int>()
         val completed = ConcurrentHashMap<Int, Triple<File, Long?, String>>()
+        // @Synchronized nao se aplica a funcao suspend; o equivalente
+        // em corrotina e um Mutex. Serializa next/complete/fail como o
+        // Room faria, que e o que estes testes exercitam.
+        private val mutex = Mutex()
 
         init { for (i in 0..toChunk) status[i] = if (i in preDone) "DONE" else "PENDING" }
 
-        @Synchronized override suspend fun next(afterChunk: Int): PendingChunk? =
+        override suspend fun next(afterChunk: Int): PendingChunk? = mutex.withLock {
             (afterChunk + 1..toChunk).firstOrNull { i ->
                 val s = status[i]
                 s == "PENDING" || (s == "FAILED" && (attempts[i] ?: 0) < BookDownloader.MAX_ATTEMPTS)
             }?.let { PendingChunk(it, attempts[it] ?: 0) }
-
-        @Synchronized override suspend fun complete(chunkIndex: Int, file: File, bytes: Long, durationMs: Long?, timings: String) {
-            status[chunkIndex] = "DONE"
-            completed[chunkIndex] = Triple(file, durationMs, timings)
         }
 
-        @Synchronized override suspend fun fail(chunkIndex: Int) {
-            status[chunkIndex] = "FAILED"
-            attempts[chunkIndex] = (attempts[chunkIndex] ?: 0) + 1
+        override suspend fun complete(chunkIndex: Int, file: File, bytes: Long, durationMs: Long?, timings: String) {
+            mutex.withLock {
+                status[chunkIndex] = "DONE"
+                completed[chunkIndex] = Triple(file, durationMs, timings)
+            }
+        }
+
+        override suspend fun fail(chunkIndex: Int) {
+            mutex.withLock {
+                status[chunkIndex] = "FAILED"
+                attempts[chunkIndex] = (attempts[chunkIndex] ?: 0) + 1
+            }
         }
 
         fun done() = status.filterValues { it == "DONE" }.keys.sorted()
