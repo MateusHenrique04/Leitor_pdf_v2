@@ -9,7 +9,7 @@
 # em produção mesmo funcionando normalmente com `python main.py`.
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
-datas = []
+datas = [("assets/book.ico", "assets")]
 hiddenimports = []
 
 datas += collect_data_files("langdetect")

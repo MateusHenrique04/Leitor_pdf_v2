@@ -4,11 +4,13 @@ import logging
 import os
 import sys
 import threading
+from pathlib import Path
 
 # Silencia o banner do pygame no console.
 os.environ.setdefault("PYGAME_HIDE_SUPPORT_PROMPT", "1")
 
 from PySide6.QtCore import QLockFile, QTimer  # noqa: E402
+from PySide6.QtGui import QIcon  # noqa: E402
 from PySide6.QtNetwork import QLocalServer, QLocalSocket  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
@@ -112,9 +114,23 @@ def _listen_for_other_instances(window) -> QLocalServer:
     return server
 
 
+def _resource_path(relative: str) -> Path:
+    """Resolve recursos empacotados pelo PyInstaller (`_MEIPASS`) ou no código-fonte."""
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return base / relative
+
+
 def main() -> int:
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LerComigo.Desktop.App")
+
     app = QApplication(sys.argv)
     app.setApplicationName("Ler Comigo")
+
+    icon_path = _resource_path("assets/book.ico")
+    if icon_path.is_file():
+        app.setWindowIcon(QIcon(str(icon_path)))
 
     initial_book = _extract_book_arg(sys.argv)
 
