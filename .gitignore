@@ -31,7 +31,10 @@ sync_session.json
 book_keys.json
 .window_geometry
 .covers/
+.tts_cache/
 *.bak
+*.bak_*
+.lercomigo.lock
 logs/
 
 # Testes e lint

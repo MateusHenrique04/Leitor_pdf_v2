@@ -9,7 +9,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QInputDialog, QLineEdit
 
 import data.library as lib
-from data.sync import SyncService
+from data.sync import SyncService, remote_page_to_offer
 from ui.widgets import ask_yes_no
 
 log = logging.getLogger(__name__)
@@ -95,7 +95,9 @@ class SyncMixin:
         with self._push_lock:
             try:
                 self._sync_ensure()
-                self._sync.push(path, page, finished)
+                server_ts = self._sync.push(path, page, finished)
+                if server_ts:
+                    lib.set_sync_ts(path, server_ts)
             except Exception as e:
                 self._sync_error(e)
 
@@ -123,19 +125,21 @@ class SyncMixin:
         meta = lib.get(path)
         threading.Thread(
             target=self._pull_bg,
-            args=(path, meta.get("last_page", 0), meta.get("updated_at", 0), token),
+            args=(path, meta.get("last_page", 0), meta.get("updated_at", 0),
+                  meta.get("sync_ts"), token),
             daemon=True).start()
 
-    def _pull_bg(self, path, local_page, local_ts, token):
+    def _pull_bg(self, path, local_page, local_ts, sync_ts, token):
         remote_page = -1
         try:
             self._sync_ensure()
             remote = self._sync.pull(path)
-            if remote and remote.get("deviceId") != self._sync.device_id:
-                r_page = int(remote.get("lastPage", -1))
-                r_ts = int(remote.get("updatedAt", 0))
-                if r_page >= 0 and r_page != local_page and r_ts > local_ts:
-                    remote_page = r_page
+            remote_page = remote_page_to_offer(
+                remote, self._sync.device_id, local_page, local_ts, sync_ts)
+            # A partir de agora, este carimbo do servidor já foi "visto": só
+            # uma gravação mais nova de outro aparelho volta a ser oferecida.
+            if isinstance(remote, dict) and isinstance(remote.get("updatedAt"), int):
+                lib.set_sync_ts(path, remote["updatedAt"])
         except Exception as e:
             self._sync_error(e)
         finally:

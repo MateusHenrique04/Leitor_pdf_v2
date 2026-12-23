@@ -26,6 +26,16 @@ BACKUP_FILES = {
     "prefs.json": PREFS_FILE,
 }
 
+# Formato raiz esperado de cada arquivo e tamanho máximo descompactado
+# (protege contra zip bomb e contra restaurar um arquivo qualquer).
+_EXPECTED_TYPES = {
+    "library.json": dict,
+    "highlights.json": dict,
+    "history.json": list,
+    "prefs.json": dict,
+}
+MAX_ENTRY_BYTES = 50 * 1024 * 1024
+
 
 def create_backup(dest_zip: Path, file_map: dict[str, Path] | None = None) -> list[str]:
     """Gera um `.zip` com os arquivos existentes. Retorna os nomes incluídos."""
@@ -47,14 +57,43 @@ def restore_backup(src_zip: Path, file_map: dict[str, Path] | None = None) -> li
     Lança ValueError/OSError em caso de JSON inválido ou arquivo corrompido."""
     targets = file_map if file_map is not None else BACKUP_FILES
     src_zip = Path(src_zip)
-    restored: list[str] = []
+
+    # 1) Lê e valida TUDO antes de gravar qualquer coisa: um backup com um
+    #    arquivo ruim não deixa os dados metade restaurados, metade antigos.
+    parsed: dict[str, object] = {}
     with zipfile.ZipFile(src_zip, "r") as zf:
-        for name in zf.namelist():
+        for info in zf.infolist():
+            name = info.filename
             if name not in targets:
                 continue
-            raw = zf.read(name).decode("utf-8")
-            parsed = json.loads(raw)
-            if not save_json(targets[name], parsed):
-                raise OSError(f"Falha ao gravar {name}")
-            restored.append(name)
+            if info.file_size > MAX_ENTRY_BYTES:
+                raise ValueError(f"{name} é grande demais para um backup válido.")
+            data = json.loads(zf.read(info).decode("utf-8"))
+            expected = _EXPECTED_TYPES.get(name)
+            if expected is not None and not isinstance(data, expected):
+                raise ValueError(f"{name} não tem o formato esperado.")
+            parsed[name] = data
+
+    # 2) Grava.
+    restored: list[str] = []
+    for name, data in parsed.items():
+        if not save_json(targets[name], data):
+            raise OSError(f"Falha ao gravar {name}")
+        restored.append(name)
+
+    # 3) Descarta os caches em memória. Sem isso, a próxima alteração (virar
+    #    página, fechar o app) gravaria os dados ANTIGOS por cima do backup.
+    if restored:
+        reload_caches()
     return restored
+
+
+def reload_caches() -> None:
+    """Faz os módulos de dados relerem o disco na próxima consulta."""
+    import data.highlights as highlights
+    import data.history as history
+    import data.library as library
+    import data.prefs as prefs
+
+    for mod in (library, highlights, history, prefs):
+        mod.reload()

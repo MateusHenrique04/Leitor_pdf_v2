@@ -30,6 +30,12 @@ PLAYBACK_POLL_S = 0.03
 # seguinte (~0,25 s), dá a pausa que se ouve entre as frases.
 INTER_CHUNK_PAUSE_S = 0.05
 
+# Quando o TTS falha (rede oscilando), tenta de novo depois destas esperas
+# antes de desistir. Ao desistir a leitura PAUSA em vez de pular o trecho —
+# perder frases sem perceber é pior do que parar.
+TTS_RETRY_DELAYS_S = (1.0, 3.0)
+TTS_PAUSED_POLL_S = 0.2
+
 
 class ReadingMixin:
     # ──────────────────────────────────────────────────────────────
@@ -185,6 +191,13 @@ class ReadingMixin:
                     audio, timings = await next_audio_task
                     next_audio_task = None
 
+                    if not self._is_current_gen(gen):
+                        break
+                    if not audio:
+                        audio, timings = await self._recover_tts(chunks[i], gen)
+                        if not audio:      # geração trocou enquanto tentava
+                            break
+
                     # Pré-gera o próximo trecho enquanto o atual toca
                     if i + 1 < len(chunks) and self._is_current_gen(gen):
                         next_audio_task = asyncio.create_task(
@@ -193,9 +206,6 @@ class ReadingMixin:
 
                     if not self._is_current_gen(gen):
                         break
-                    if not audio:
-                        self.sig_status.emit("⚠ Falha ao gerar áudio — verifique sua conexão.", True)
-                        continue
 
                     # Retângulo de cada palavra que será falada (barato: uma
                     # leitura da página, com cache)
@@ -278,6 +288,44 @@ class ReadingMixin:
             if finished_book and current_path:
                 lib.mark_finished(current_path, True)
                 self.sig_lib_changed.emit()
+
+    async def _recover_tts(self, text: str, gen: int) -> tuple[bytes, list[dict]]:
+        """
+        O TTS falhou para `text`. Tenta de novo algumas vezes; se continuar
+        falhando, PAUSA a leitura e espera o usuário apertar play para tentar
+        outra rodada. Nunca pula o trecho.
+
+        Retorna (b"", []) só quando a geração deixou de ser a atual (o
+        usuário navegou, fechou o livro ou o app).
+        """
+        while self._is_current_gen(gen):
+            for delay in TTS_RETRY_DELAYS_S:
+                self.sig_status.emit("⚠ Falha ao gerar áudio — tentando de novo…", True)
+                await asyncio.sleep(delay)
+                if not self._is_current_gen(gen):
+                    return b"", []
+                audio, timings = await speak(text, self._voice, self._speed)
+                if audio:
+                    self.sig_status.emit("✓ Conexão com o serviço de voz restabelecida.", False)
+                    return audio, timings
+                if not self._is_current_gen(gen):
+                    return b"", []
+
+            # Desistiu desta rodada: pausa e espera o play.
+            self.player.pause()
+            if self._alive:
+                self.sig_tts_unavailable.emit()
+            while self.player.is_paused and self._is_current_gen(gen):
+                await asyncio.sleep(TTS_PAUSED_POLL_S)
+        return b"", []
+
+    def _on_tts_unavailable(self):
+        """Thread da UI: o loop pausou o player porque o TTS não responde."""
+        self.transport.set_playing(False)
+        self._timer_running = False
+        self.transport.show_status(
+            "⚠ Serviço de voz indisponível — leitura pausada. "
+            "Confira a conexão e aperte play para tentar de novo.", True)
 
     def _restart_loop(self):
         """Para o loop atual e reinicia da página/frase correntes — cada

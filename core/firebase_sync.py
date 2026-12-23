@@ -102,6 +102,8 @@ class FirebaseSync:
         return r.json()
 
     def save_progress(self, book_key, last_page, finished=False):
+        """Grava o progresso. Retorna o `updatedAt` resolvido pelo servidor
+        (ms desde a época) quando a resposta o traz, senão None."""
         token = self._token()
         corpo = {
             "lastPage": int(last_page),
@@ -109,4 +111,9 @@ class FirebaseSync:
             "updatedAt": {".sv": "timestamp"},
             "deviceId": self.device_id,
         }
-        self._request("PUT", self._url(book_key), params={"auth": token}, json=corpo)
+        r = self._request("PUT", self._url(book_key), params={"auth": token}, json=corpo)
+        try:
+            ts = r.json().get("updatedAt")
+        except Exception:
+            return None
+        return ts if isinstance(ts, int) and not isinstance(ts, bool) else None

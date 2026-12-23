@@ -118,6 +118,12 @@ def _load() -> dict:
     return _cache
 
 
+def reload() -> None:
+    """Descarta o cache em memória sem salvá-lo (ver data/library.reload)."""
+    global _cache
+    _cache = None
+
+
 def save_to_disk() -> bool:
     """Salva o cache em disco. Retorna False se a gravação falhar."""
     if _cache is None:
