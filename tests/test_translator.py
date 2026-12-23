@@ -151,3 +151,17 @@ def test_cache_concurrent_access(monkeypatch):
         t.join(timeout=10)
 
     assert not errors
+
+
+def test_mymemory_auto_detects_source_lang(monkeypatch):
+    captured = {}
+
+    def _fake_get(url):
+        captured["url"] = url
+        return json.dumps({"responseData": {"translatedText": "Good morning, how are you?"}}).encode("utf-8")
+
+    monkeypatch.setattr(tr, "_get", _fake_get)
+    result = tr._translate_mymemory("Bom dia, tudo bem com você?", "auto", "en")
+    assert result is not None
+    assert result["source_lang"] == "pt-BR"
+    assert "langpair=pt%7Cen" in captured["url"]

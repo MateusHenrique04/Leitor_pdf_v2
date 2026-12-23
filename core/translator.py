@@ -145,9 +145,14 @@ def _translate_google(text: str, source_lang: str, target_lang: str) -> dict | N
 
 def _translate_mymemory(text: str, source_lang: str, target_lang: str) -> dict | None:
     """Fallback gratuito via MyMemory API."""
-    sl = _api_lang(source_lang, "en")
+    sl = _api_lang(source_lang, "auto")
     if sl == "auto":
-        sl = "en"
+        try:
+            from core.dictionary import detect_lang
+            detected = detect_lang(text)
+        except Exception:
+            detected = None
+        sl = _api_lang(detected, "en") if detected else "en"
     tl = "pt-BR" if target_lang.lower().startswith("pt") else _api_lang(target_lang, "pt-BR")
     if sl == tl.split("-")[0]:
         # MyMemory rejeita pares iguais (ex.: pt|pt-BR).

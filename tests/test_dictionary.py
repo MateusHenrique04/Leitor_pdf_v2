@@ -147,3 +147,104 @@ def test_cache_survives_concurrent_lookups(monkeypatch):
         t.join(timeout=10)
 
     assert not errors
+
+
+def test_lookup_wiktionary_pt_parses_action_api(monkeypatch):
+    payload = json.dumps({
+        "query": {
+            "pages": {
+                "5817": {
+                    "pageid": 5817,
+                    "title": "saudade",
+                    "extract": (
+                        "\n= Português =\n\n"
+                        "== Substantivo ==\n\n"
+                        "sau.da.de, feminino\n\n"
+                        "memória ou recordação grata de pessoas ou objetos\n"
+                        "sentimento de perda e desejo de rever algo\n\n"
+                        "== Etimologia ==\n"
+                        "Do latim solitate.\n"
+                    ),
+                }
+            }
+        }
+    }).encode("utf-8")
+
+    monkeypatch.setattr(dic, "_get", lambda _url, **_kw: payload)
+
+    result = dic._lookup_wiktionary_pt("saudade")
+    assert result is not None
+    assert result["source"] == "wiktionary"
+    assert result["lang"] == "pt-BR"
+    assert len(result["meanings"]) == 1
+    assert result["meanings"][0]["part_of_speech"] == "Substantivo"
+    assert "memória ou recordação grata de pessoas ou objetos" in result["meanings"][0]["definitions"]
+
+
+def test_lookup_freedictionaryapi_parses_response(monkeypatch):
+    payload = json.dumps({
+        "word": "perro",
+        "entries": [{
+            "partOfSpeech": "noun",
+            "pronunciations": [{"type": "ipa", "text": "/ˈpero/"}],
+            "senses": [{"definition": "dog"}],
+        }],
+    }).encode("utf-8")
+
+    monkeypatch.setattr(dic, "_get", lambda _url, **_kw: payload)
+
+    result = dic._lookup_freedictionaryapi("perro", "es")
+    assert result == {
+        "word": "perro",
+        "phonetic": "/ˈpero/",
+        "lang": "es",
+        "source": "freedictionaryapi",
+        "meanings": [{"part_of_speech": "noun", "definitions": ["dog"]}],
+    }
+
+
+def test_lookup_de_tries_capitalized_noun(monkeypatch):
+    seen = []
+
+    def _fake_api(word, lang):
+        seen.append((word, lang))
+        if word == "Schmetterling" and lang == "de":
+            return {
+                "word": "Schmetterling",
+                "phonetic": None,
+                "lang": "de",
+                "source": "freedictionaryapi",
+                "meanings": [{"part_of_speech": "noun", "definitions": ["butterfly"]}],
+            }
+        return None
+
+    monkeypatch.setattr(dic, "_lookup_freedictionaryapi", _fake_api)
+
+    result = dic.lookup("schmetterling", "de")
+    assert result is not None
+    assert result["word"] == "Schmetterling"
+    assert result["lang"] == "de"
+    assert seen == [("schmetterling", "de"), ("Schmetterling", "de")]
+
+
+def test_lookup_es_uses_freedictionaryapi_first(monkeypatch):
+    monkeypatch.setattr(
+        dic,
+        "_lookup_freedictionaryapi",
+        lambda w, lang: {"word": w, "phonetic": None, "lang": lang, "source": "freedictionaryapi",
+                      "meanings": [{"part_of_speech": "noun", "definitions": ["dog"]}]},
+    )
+    monkeypatch.setattr(
+        dic,
+        "_lookup_free_dict",
+        lambda *_a: pytest.fail("não deveria chamar api.dictionaryapi.dev quando freedictionaryapi responde"),
+    )
+
+    result = dic.lookup("perro", "es")
+    assert result is not None
+    assert result["source"] == "freedictionaryapi"
+    assert result["lang"] == "es"
+
+
+def test_detect_lang_supports_german():
+    assert dic.detect_lang("Das Haus ist sehr schön und liegt in Deutschland.") == "de"

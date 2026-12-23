@@ -31,12 +31,33 @@ def _save(data: list):
             log.error("Histórico não pôde ser salvo — a sessão atual pode ser perdida.")
 
 
-def add_session(start: str, duration: str, seconds: float, book: str):
+def reload() -> None:
+    """Descarta o cache em memória (ver data/library.reload)."""
+    global _cache
+    with _lock:
+        _cache = None
+
+
+def add_session(start: str, duration: str, seconds: float, book: str) -> int:
+    """Adiciona uma nova sessão e retorna seu índice na lista."""
     with _lock:
         d = _load()
         d.append({"start": start, "duration": duration,
                    "seconds": seconds, "book": book})
         _save(d)
+        return len(d) - 1
+
+
+def update_session(index: int, start: str, duration: str, seconds: float, book: str) -> bool:
+    """Atualiza uma sessão existente pelo índice. Retorna False se o índice for inválido."""
+    with _lock:
+        d = _load()
+        if not (0 <= index < len(d)):
+            return False
+        d[index] = {"start": start, "duration": duration,
+                    "seconds": seconds, "book": book}
+        _save(d)
+        return True
 
 
 def all_sessions() -> list:
