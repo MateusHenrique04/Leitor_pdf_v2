@@ -687,8 +687,9 @@ class LibraryView(QWidget):
     # — arrastar e soltar ——————————————————————————————————————
     @staticmethod
     def _dropped_pdfs(event) -> list[str]:
+        from config import SUPPORTED_EXTENSIONS
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
-        return [p for p in paths if p.lower().endswith(".pdf")]
+        return [p for p in paths if p.lower().endswith(SUPPORTED_EXTENSIONS)]
 
     def dragEnterEvent(self, event):
         if self._dropped_pdfs(event):

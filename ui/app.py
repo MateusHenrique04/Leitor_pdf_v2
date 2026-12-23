@@ -61,6 +61,7 @@ from config import (
     HIGHLIGHT_COLORS,
     PAGE_THEMES,
     SPEEDS,
+    SUPPORTED_FILE_FILTER,
     VOICES,
 )
 from core.duration import BookTimeline
@@ -137,6 +138,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_lib_changed = Signal()
     sig_search_done = Signal(int, list)
     sig_remote_progress = Signal(str, int, int)
+    sig_tts_unavailable = Signal()
 
     # ──────────────────────────────────────────────────────────────
     # INIT
@@ -191,6 +193,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._speed = SPEEDS[self._pref_speed_label]
         self._session_start = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
         self._session_secs = 0.0
+        self._session_saved_secs = 0.0
+        self._session_entry_idx: int | None = None
         self._timer_running = False
         self._last_tick = 0.0
 
@@ -311,6 +315,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_search_done.connect(self._on_search_done)
         self.sig_lib_changed.connect(self._on_lib_changed)
         self.sig_remote_progress.connect(self._on_remote_progress)
+        self.sig_tts_unavailable.connect(self._on_tts_unavailable)
 
         # Biblioteca (tela em grade)
         self.library_view.book_selected.connect(self._on_library_pick)
@@ -731,14 +736,23 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             "Isto substituirá biblioteca, grifos, histórico e preferências locais.\n\n"
             "Continuar?"):
             return
+        # Fecha o livro ANTES de restaurar: assim a sessão/posição atual é
+        # salva sobre os dados antigos, e nada do livro aberto é gravado
+        # por cima do backup depois.
+        if self.current_path:
+            self._close_current_book()
         try:
             restored = backup.restore_backup(src)
         except Exception as e:
             QMessageBox.critical(self, "Erro ao restaurar", f"Backup inválido ou corrompido:\n{e}")
             return
+        self._refresh_lib()
+        self._show_library()
         QMessageBox.information(
             self, "Backup restaurado",
-            f"{len(restored)} arquivo(s) restaurado(s).\nReinicie o aplicativo para recarregar tudo.")
+            f"{len(restored)} arquivo(s) restaurado(s).\n\n"
+            "Biblioteca, grifos e histórico já foram recarregados. Voz, zoom e "
+            "outras preferências passam a valer na próxima abertura do app.")
 
     def _set_sleep_timer(self, minutes: int):
         if minutes <= 0:
@@ -833,6 +847,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _close_current_book(self):
         """Para tudo e deixa a tela sem livro."""
+        self._save_session()
+        self._reset_session_timer()
         self._stop_read_loop()
         self.player.stop()
         if self.renderer:
@@ -859,7 +875,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         if self._focus_active:
             self._focus_blocked_feedback()
             return
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir PDF", "", "PDF (*.pdf)")
+        path, _ = QFileDialog.getOpenFileName(self, "Abrir livro", "", SUPPORTED_FILE_FILTER)
         if not path:
             return
         lib.add(path)
@@ -926,6 +942,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._word_cursor_page = None
         self._follow_suppressed = False
         self._pending_focus_y = None
+        self._reset_session_timer()
         lib.save_total(path, self.total_pages)
         self._sync_pull_on_open(path)
 
@@ -962,7 +979,21 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     # PERSISTÊNCIA / ENCERRAMENTO
     # ──────────────────────────────────────────────────────────────
 
+    def _reset_session_timer(self):
+        """Zera o cronômetro e inicia uma nova sessão de histórico para o próximo livro."""
+        self._session_start = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+        self._session_secs = 0.0
+        self._session_saved_secs = 0.0
+        self._session_entry_idx = None
+        self._timer_running = False
+        self._last_tick = 0.0
+
     def _save_session(self):
+        if self._timer_running:
+            now = time.time()
+            self._session_secs += max(0.0, now - self._last_tick)
+            self._last_tick = now
+
         if self.current_path:
             with self._state_lock:
                 chunk = self.current_chunk_idx
@@ -970,14 +1001,24 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
         if self._session_secs < 1 or not self.current_path:
             return
+        if (
+            self._session_entry_idx is not None
+            and abs(self._session_secs - self._session_saved_secs) < 0.01
+        ):
+            return
         m, s = divmod(int(self._session_secs), 60)
         h, m = divmod(m, 60)
-        hist.add_session(
-            self._session_start,
-            f"{h:02d}h {m:02d}m {s:02d}s",
-            self._session_secs,
-            os.path.basename(self.current_path),
-        )
+        dur = f"{h:02d}h {m:02d}m {s:02d}s"
+        book_name = os.path.basename(self.current_path)
+        if self._session_entry_idx is not None and hist.update_session(
+            self._session_entry_idx, self._session_start, dur, self._session_secs, book_name
+        ):
+            self._session_saved_secs = self._session_secs
+        else:
+            self._session_entry_idx = hist.add_session(
+                self._session_start, dur, self._session_secs, book_name
+            )
+            self._session_saved_secs = self._session_secs
 
     def _restore_geometry(self):
         self.resize(1300, 820)

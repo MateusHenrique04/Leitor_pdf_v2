@@ -9,36 +9,76 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-_APP_NAME = "Lector"
+_APP_NAME = "LerComigo"
+_LEGACY_APP_NAME = "Lector"
 _FROZEN_BASE = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
+_USER_DATA_FILENAMES = ("library.json", "history.json", "highlights.json", "prefs.json")
+
+
+def _appdata_base_dir(app_name: str = _APP_NAME) -> Path:
+    appdata = os.environ.get("APPDATA") or os.environ.get("XDG_DATA_HOME") \
+        or str(Path.home() / ".local" / "share")
+    return Path(appdata) / app_name
+
+
+def _has_user_data(directory: Path) -> bool:
+    return any((directory / name).exists() for name in _USER_DATA_FILENAMES)
 
 
 def _pick_base_dir() -> Path:
     """
-    Usa a pasta do executável/script como base (comportamento padrão).
-    Se essa pasta não puder ser escrita (ex.: app instalado em
-    C:\\Program Files\\, sem permissão de usuário comum), cai para uma
-    pasta de dados do usuário (%APPDATA%/Lector no Windows,
-    ~/.local/share/Lector no Linux/Mac) para não perder biblioteca,
-    histórico e grifos silenciosamente.
+    Escolhe onde guardar dados do usuário (biblioteca, histórico, grifos,
+    preferências e sessão de sincronização):
+      - Se `LERCOMIGO_PORTABLE=1` ou existir `.portable` ao lado do app:
+        usa a própria pasta do executável/script (modo portátil).
+      - Se já houver dados locais ao lado do script/exe (ex.: ambiente de
+        desenvolvimento ou instalação antiga): mantém essa pasta para não
+        esconder dados existentes.
+      - Caso contrário (ou se a pasta do app não for gravável, como em
+        Program Files): usa `%APPDATA%/LerComigo` (ou pasta legado `Lector`
+        se ela já contiver dados).
     """
-    probe = _FROZEN_BASE / ".write_test"
-    try:
-        probe.touch(exist_ok=True)
-        probe.unlink(missing_ok=True)
-        return _FROZEN_BASE
-    except Exception:
-        appdata = os.environ.get("APPDATA") or os.environ.get("XDG_DATA_HOME") \
-            or str(Path.home() / ".local" / "share")
-        fallback = Path(appdata) / _APP_NAME
+    portable = os.environ.get("LERCOMIGO_PORTABLE") == "1" or (_FROZEN_BASE / ".portable").exists()
+    is_frozen = getattr(sys, "frozen", False)
+
+    if portable or (not is_frozen and _has_user_data(_FROZEN_BASE)):
+        probe = _FROZEN_BASE / ".write_test"
         try:
-            fallback.mkdir(parents=True, exist_ok=True)
+            probe.touch(exist_ok=True)
+            probe.unlink(missing_ok=True)
+            return _FROZEN_BASE
         except Exception:
-            fallback = Path.home() / f".{_APP_NAME.lower()}"
-            fallback.mkdir(parents=True, exist_ok=True)
-        log.warning("Pasta %s não é gravável; usando %s para dados do usuário.",
-                    _FROZEN_BASE, fallback)
-        return fallback
+            log.warning("Pasta %s não é gravável; usando pasta do usuário.", _FROZEN_BASE)
+
+    if is_frozen and _has_user_data(_FROZEN_BASE):
+        probe = _FROZEN_BASE / ".write_test"
+        try:
+            probe.touch(exist_ok=True)
+            probe.unlink(missing_ok=True)
+            return _FROZEN_BASE
+        except Exception:
+            log.warning("Pasta %s não é gravável; usando pasta do usuário.", _FROZEN_BASE)
+
+    legacy = _appdata_base_dir(_LEGACY_APP_NAME)
+    if _has_user_data(legacy):
+        return legacy
+
+    if not is_frozen:
+        probe = _FROZEN_BASE / ".write_test"
+        try:
+            probe.touch(exist_ok=True)
+            probe.unlink(missing_ok=True)
+            return _FROZEN_BASE
+        except Exception:
+            pass
+
+    fallback = _appdata_base_dir(_APP_NAME)
+    try:
+        fallback.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        fallback = Path.home() / f".{_APP_NAME.lower()}"
+        fallback.mkdir(parents=True, exist_ok=True)
+    return fallback
 
 
 BASE = _pick_base_dir()
@@ -51,6 +91,16 @@ PREFS_FILE      = BASE / "prefs.json"
 GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
 COVERS_DIR      = BASE / ".covers"      # capas em cache da tela de biblioteca
+TTS_CACHE_DIR   = BASE / ".tts_cache"   # cache LRU em disco de áudio TTS
+TTS_CACHE_MAX_BYTES = 150 * 1024 * 1024  # 150 MB
+
+# Formatos aceitos pelo PyMuPDF (fitz.open).
+SUPPORTED_EXTENSIONS = (".pdf", ".epub", ".mobi", ".xps", ".fb2", ".cbz")
+SUPPORTED_FILE_FILTER = (
+    "Livros (*.pdf *.epub *.mobi *.xps *.fb2 *.cbz);;"
+    "PDF (*.pdf);;EPUB (*.epub);;MOBI (*.mobi);;XPS (*.xps);;FB2 (*.fb2);;CBZ (*.cbz);;"
+    "Todos os arquivos (*.*)"
+)
 
 # ──────────────────────────────────────────────────────────────────
 # Cores — única fonte de verdade para toda a UI. Não hardcode hex
@@ -149,7 +199,7 @@ FONTS = {
 
 # Vozes edge-tts. O rótulo segue sempre "Nome (IDIOMA-PAÍS)", então o
 # país já está no próprio nome: BR = Brasil, US = Estados Unidos,
-# ES = Espanha, MX = México.
+# ES = Espanha, MX = México, DE = Alemanha.
 #
 # O espanhol aparece em duas variantes porque o sotaque muda bastante a
 # experiência de escuta: ES-ES é o espanhol peninsular (da Espanha) e
@@ -164,6 +214,8 @@ VOICES = {
     "Dalia (ES-MX)":     "es-MX-DaliaNeural",
     "Alvaro (ES-ES)":    "es-ES-AlvaroNeural",
     "Elvira (ES-ES)":    "es-ES-ElviraNeural",
+    "Christoph (DE-DE)": "de-DE-ChristophNeural",
+    "Tanja (DE-DE)":     "de-DE-TanjaNeural",
 }
 DEFAULT_VOICE = "Antonio (PT-BR)"
 assert DEFAULT_VOICE in VOICES, "DEFAULT_VOICE precisa existir em VOICES"

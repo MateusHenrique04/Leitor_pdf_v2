@@ -34,8 +34,10 @@ _SUFFIX_RE = re.compile(r"([_\-\s]+(ed|v)\d+)+$", re.IGNORECASE)
 
 
 def clean_book_title(filename: str) -> str:
-    """Remove extensão .pdf e sufixos técnicos como _ed2 / _v2."""
-    stem = re.sub(r"\.pdf$", "", filename, flags=re.IGNORECASE).strip()
+    """Remove extensão de livro (.pdf, .epub, etc.) e sufixos técnicos como _ed2 / _v2."""
+    from config import SUPPORTED_EXTENSIONS
+    ext_re = "|".join(re.escape(e) for e in SUPPORTED_EXTENSIONS)
+    stem = re.sub(rf"({ext_re})$", "", filename, flags=re.IGNORECASE).strip()
     stem = _SUFFIX_RE.sub("", stem).strip()
     return stem or filename
 

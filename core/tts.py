@@ -7,6 +7,8 @@ import logging
 
 import edge_tts
 
+from core import tts_cache
+
 log = logging.getLogger(__name__)
 
 # Tempo máximo (segundos) aguardando o edge-tts devolver um trecho completo.
@@ -47,6 +49,10 @@ async def speak(text: str, voice: str, speed_pct: int, timeout: float = TTS_TIME
     if not text:
         return b"", []
 
+    cached = tts_cache.get(text, voice, speed_pct)
+    if cached is not None:
+        return cached
+
     rate = f"{speed_pct:+d}%"
     # boundary="WordBoundary" é obrigatório: a partir do edge-tts 7 o
     # padrão passou a ser "SentenceBoundary", e como o laço abaixo só
@@ -76,8 +82,11 @@ async def speak(text: str, voice: str, speed_pct: int, timeout: float = TTS_TIME
 
     if not buf:
         log.warning("TTS: áudio vazio retornado sem exceção para o trecho: %r", text[:60])
+        return b"", []
 
-    return bytes(buf), timings
+    audio = bytes(buf)
+    tts_cache.put(text, voice, speed_pct, audio, timings)
+    return audio, timings
 
 
 # Todo MP3 devolvido pelo edge-tts termina com ~0,9 s de silêncio depois
