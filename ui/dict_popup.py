@@ -21,8 +21,9 @@ from config import C
 from core import dictionary as dic
 from core import translator as tr
 from ui.theme import mono_font
+from ui.widgets import ask_yes_no
 
-_LANG_TAG = {"pt-BR": "PT-BR", "en": "EN", "es": "ES"}
+_LANG_TAG = {"pt-BR": "PT-BR", "en": "EN", "es": "ES", "de": "DE"}
 _TARGET_LANGS = [
     ("PT-BR", "pt-BR"),
     ("EN", "en"),
@@ -31,6 +32,23 @@ _TARGET_LANGS = [
     ("DE", "de"),
     ("IT", "it"),
 ]
+
+
+def ensure_translate_privacy(parent) -> bool:
+    """Aviso exibido uma única vez antes do primeiro envio de texto para
+    serviços externos de tradução (Google Translate / MyMemory)."""
+    if prefs.get_all().get("translate_privacy_ack"):
+        return True
+    accepted = ask_yes_no(
+        parent,
+        "Privacidade da tradução",
+        "Para traduzir o texto selecionado, o trecho é enviado pela internet "
+        "aos serviços externos Google Translate ou MyMemory.\n\n"
+        "Deseja continuar e lembrar esta escolha?",
+    )
+    if accepted:
+        prefs.set_value("translate_privacy_ack", True)
+    return bool(accepted)
 
 
 class _RoundedPopup(QFrame):
@@ -178,6 +196,8 @@ class DictPopup(_RoundedPopup):
         self.setFixedHeight(max(130, height))
 
     def _request_translation(self):
+        if not ensure_translate_privacy(self):
+            return
         self._trans_btn.setEnabled(False)
         self._trans_badge.setText("TRADUÇÃO")
         self._trans_label.setText("Traduzindo…")
@@ -381,6 +401,8 @@ class DictPopupMixin:
         """Abre o popup de tradução e busca a tradução em background."""
         cleaned = tr.clean_text(text)
         if not cleaned:
+            return
+        if not ensure_translate_privacy(self):
             return
         if getattr(self, "_translate_popup", None) is not None:
             try:

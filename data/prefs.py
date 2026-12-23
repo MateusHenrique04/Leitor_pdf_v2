@@ -22,6 +22,7 @@ _DEFAULTS = {
     "highlight_color_label": None,  # None = usa DEFAULT_HIGHLIGHT_LABEL
     "reading_highlight_color_label": None,  # None = usa Ciano (TTS)
     "translate_target_lang": "pt-BR",       # idioma padrão do tradutor
+    "translate_privacy_ack": False,         # usuário confirmou envio de texto para tradução online
 }
 
 _cache: dict | None = None
@@ -33,6 +34,12 @@ def _load() -> dict:
         data = load_json(PREFS_FILE, {})
         _cache = {**_DEFAULTS, **data}
     return _cache
+
+
+def reload() -> None:
+    """Descarta o cache em memória (ver data/library.reload)."""
+    global _cache
+    _cache = None
 
 
 def get_all() -> dict:
