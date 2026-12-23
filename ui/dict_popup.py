@@ -106,6 +106,8 @@ class DictPopup(_RoundedPopup):
         super().__init__(parent)
         self._word = word
         self._detected_lang = detected_lang
+        self._inline_translation = ""
+        self._inline_source_lang = ""
         self._alive = True
         self._sig_inline_trans.connect(self._on_inline_translation)
 
@@ -181,17 +183,23 @@ class DictPopup(_RoundedPopup):
         self._trans_btn.setObjectName("flat")
         self._trans_btn.clicked.connect(self._request_translation)
         footer.addWidget(self._trans_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._save_vocab_btn = QPushButton("Salvar")
+        self._save_vocab_btn.setObjectName("flat")
+        self._save_vocab_btn.setToolTip("Salvar palavra e tradução no vocabulário (Anki)")
+        self._save_vocab_btn.clicked.connect(self._save_to_vocab)
+        self._save_vocab_btn.hide()
+        footer.addWidget(self._save_vocab_btn, 0, Qt.AlignmentFlag.AlignLeft)
         footer.addStretch(1)
         hint = self._muted("Esc para fechar")
         footer.addWidget(hint, 0, Qt.AlignmentFlag.AlignRight)
         outer.addLayout(footer)
 
-        self.setFixedWidth(360)
+        self.setFixedWidth(380)
         self._refit()
 
     def _refit(self):
         screen = QGuiApplication.primaryScreen().availableGeometry()
-        self._content.setFixedWidth(340)
+        self._content.setFixedWidth(360)
         self._content.adjustSize()
         height = min(self._content.sizeHint().height() + 62, int(screen.height() * 0.7))
         self.setFixedHeight(max(130, height))
@@ -229,12 +237,37 @@ class DictPopup(_RoundedPopup):
             sl = tr.lang_label(result.get("source_lang"))
             tl = tr.lang_label(result.get("target_lang"))
             self._trans_badge.setText(f"{sl} → {tl}")
-            self._trans_label.setText(result["translation"])
+            self._inline_source_lang = result.get("source_lang") or ""
+            self._inline_translation = result["translation"]
+            self._trans_label.setText(self._inline_translation)
+            self._save_vocab_btn.setText("Salvar")
+            self._save_vocab_btn.setEnabled(True)
+            self._save_vocab_btn.show()
         else:
             self._trans_badge.setText("TRADUÇÃO")
             self._trans_label.setText("Tradução não disponível.")
+            self._inline_translation = ""
+            self._save_vocab_btn.hide()
         self._trans_box.show()
         self._refit()
+
+    def _save_to_vocab(self):
+        if not self._inline_translation:
+            return
+        book = ""
+        parent = self.parent()
+        if parent is not None and getattr(parent, "current_path", None):
+            import os
+            book = os.path.basename(parent.current_path)
+        vocab.add_entry(
+            self._word,
+            self._inline_translation,
+            source_lang=self._inline_source_lang,
+            target_lang="pt-BR",
+            book=book,
+        )
+        self._save_vocab_btn.setText("Salvo ✓")
+        self._save_vocab_btn.setEnabled(False)
 
     def closeEvent(self, event):
         self._alive = False
@@ -321,7 +354,7 @@ class TranslatePopup(_RoundedPopup):
         footer.addWidget(self._muted("Esc para fechar"), 0, Qt.AlignmentFlag.AlignRight)
         outer.addLayout(footer)
 
-        self.setFixedWidth(380)
+        self.setFixedWidth(410)
         if loading:
             self._body.setText("Traduzindo…")
             self._refit()
@@ -391,7 +424,7 @@ class TranslatePopup(_RoundedPopup):
 
     def _refit(self):
         screen = QGuiApplication.primaryScreen().availableGeometry()
-        self._content.setFixedWidth(360)
+        self._content.setFixedWidth(390)
         self._content.adjustSize()
         height = min(self._content.sizeHint().height() + 62, int(screen.height() * 0.7))
         self.setFixedHeight(max(140, height))

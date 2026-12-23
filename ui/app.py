@@ -37,7 +37,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
-    QProgressDialog,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -389,6 +388,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         tb.backup_requested.connect(self._create_backup)
         tb.restore_requested.connect(self._restore_backup)
         tb.offline_download_requested.connect(self._download_book_offline)
+        tb.offline_cancel_requested.connect(self._cancel_offline_download)
         tb.vocab_export_requested.connect(self._export_vocabulary)
 
         # Sumário e grifos (popups)
@@ -744,6 +744,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             "No Anki, use Arquivo → Importar.")
 
     def _download_book_offline(self):
+        if getattr(self, "_offline_cancel", None) is not None:
+            self.transport.show_status("Já existe um download offline em andamento.", False)
+            return
         if not self.renderer or not self.current_path:
             QMessageBox.information(
                 self, "Nenhum livro aberto",
@@ -757,22 +760,17 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             return
         if not ask_yes_no(
             self, "Baixar áudio offline",
-            f"Gerar e salvar {len(chunks)} trecho(s) de áudio em disco para ouvir "
-            f"este livro sem internet?\n\nVoz: {self._pref_voice_name}\n"
+            f"Gerar e salvar {len(chunks)} trecho(s) de áudio em disco em segundo plano?\n\n"
+            f"Voz: {self._pref_voice_name}\n"
             f"Velocidade: {self._pref_speed_label}\n\n"
-            "Trechos já baixados serão pulados automaticamente."):
+            "Você pode continuar lendo normalmente enquanto o download acontece. "
+            "Para cancelar, abra o menu ⋯ → Cancelar download offline."):
             return
 
         cancel_event = threading.Event()
-        dlg = QProgressDialog(
-            "Preparando áudio para uso offline…", "Cancelar", 0, len(chunks), self)
-        dlg.setWindowTitle("Download offline")
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.setMinimumDuration(0)
-        dlg.canceled.connect(cancel_event.set)
-        dlg.show()
-        self._offline_dialog = dlg
         self._offline_cancel = cancel_event
+        self.topbar.set_offline_downloading(True)
+        self.transport.show_status(f"⬇ Baixando offline em segundo plano: 0/{len(chunks)}", False)
 
         voice = self._voice
         speed = self._speed
@@ -790,34 +788,28 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _cancel_offline_download(self):
+        cancel = getattr(self, "_offline_cancel", None)
+        if cancel is not None:
+            cancel.set()
+            self.transport.show_status("Cancelando download offline…", False)
+
     def _on_offline_progress(self, done: int, total: int, failed: int):
-        dlg = getattr(self, "_offline_dialog", None)
-        if dlg is None:
-            return
-        dlg.setMaximum(max(1, total))
-        dlg.setValue(done)
-        extra = f" ({failed} falha(s))" if failed else ""
-        dlg.setLabelText(f"Baixando áudio offline: {done}/{total}{extra}")
+        extra = f" · {failed} falha(s)" if failed else ""
+        self.transport.show_status(f"⬇ Offline: {done}/{total}{extra}", False)
 
     def _on_offline_done(self, done: int, total: int, failed: int, cancelled: bool):
-        dlg = getattr(self, "_offline_dialog", None)
-        self._offline_dialog = None
-        if dlg is not None:
-            dlg.close()
+        self._offline_cancel = None
+        self.topbar.set_offline_downloading(False)
         if cancelled:
             self.transport.show_status(
                 f"Download offline cancelado ({done}/{total} salvos — pode retomar depois).", False)
         elif failed:
-            QMessageBox.warning(
-                self, "Download offline concluído com falhas",
-                f"{done - failed} de {total} trecho(s) salvo(s) para uso offline.\n"
-                f"{failed} trecho(s) falharam.\n\n"
-                "Você pode rodar novamente para baixar só o que faltou.")
+            self.transport.show_status(
+                f"⚠ Offline concluído com falhas: {done - failed}/{total} salvos ({failed} falhas).", True)
         else:
-            QMessageBox.information(
-                self, "Pronto para uso offline",
-                f"Todos os {total} trecho(s) de áudio foram salvos em disco.\n"
-                "Agora você pode ouvir este livro sem internet!")
+            self.transport.show_status(
+                f"✓ Livro pronto para uso offline ({total} trecho(s) salvos).", False)
 
     def _create_backup(self):
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
