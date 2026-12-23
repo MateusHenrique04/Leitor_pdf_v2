@@ -88,6 +88,7 @@ LIBRARY_FILE    = BASE / "library.json"
 HISTORY_FILE    = BASE / "history.json"
 HIGHLIGHTS_FILE = BASE / "highlights.json"
 PREFS_FILE      = BASE / "prefs.json"
+VOCABULARY_FILE = BASE / "vocabulary.json"
 GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
 COVERS_DIR      = BASE / ".covers"      # capas em cache da tela de biblioteca
@@ -164,39 +165,6 @@ C = {
 # para rótulos pequenos. Para esses existe `red_text`, que mantém a
 # identidade e chega a 5,6:1.
 
-# ──────────────────────────────────────────────────────────────────
-# Tipografia — única fonte de verdade para toda a UI.
-#
-# Os rótulos que são só símbolo (▶ ⏸ ⏮ ⏭ ◂ ▸ ↕ + − ✕ ▾) usam
-# _SYMBOL_FAMILY, e não Georgia/Courier: nenhuma das duas tem esses
-# glifos, então o Tk ia buscar cada um numa fonte de fallback diferente.
-# O resultado aparecia na tela — "⏮"/"⏭" vinham desenhados dentro de uma
-# caixa enquanto "◂"/"▸" eram triângulos limpos, e o "⇕" do auto-scroll
-# saía como um borrão. Declarando a família que tem todos os glifos, o
-# conjunto inteiro vem do mesmo desenho. Em sistemas sem essa fonte o Tk
-# cai no fallback — o mesmo que já acontecia antes.
-# ──────────────────────────────────────────────────────────────────
-_SYMBOL_FAMILY = "Segoe UI Symbol"
-
-FONTS = {
-    "logo":       ("Georgia", 20, "bold"),
-    "title":      ("Georgia", 16, "bold"),
-    "heading":    ("Georgia", 13, "bold"),
-    "body":       ("Georgia", 11),
-    "body_bold":  ("Georgia", 11, "bold"),
-    "body_small": ("Georgia", 9),
-    "label":      ("Courier", 8, "bold"),
-    "label_lg":   ("Courier", 9, "bold"),
-    "mono":       ("Courier", 9),
-    "mono_bold":  ("Courier", 9, "bold"),
-    "timeline":   ("Courier", 11, "bold"),  # posição/duração do audiolivro
-    # Rótulos que são só símbolo — ver _SYMBOL_FAMILY acima.
-    "icon_lg":    (_SYMBOL_FAMILY, 20),   # play/pause
-    "icon":       (_SYMBOL_FAMILY, 15),   # pular página
-    "icon_sm":    (_SYMBOL_FAMILY, 13),   # pular trecho
-    "symbol":     (_SYMBOL_FAMILY, 10, "bold"),   # zoom, busca, dropdown
-}
-
 # Vozes edge-tts. O rótulo segue sempre "Nome (IDIOMA-PAÍS)", então o
 # país já está no próprio nome: BR = Brasil, US = Estados Unidos,
 # ES = Espanha, MX = México, DE = Alemanha.
@@ -235,8 +203,7 @@ assert DEFAULT_SPEED in SPEEDS, "DEFAULT_SPEED precisa existir em SPEEDS"
 DEFAULT_VOLUME = 0.7
 PDF_RENDER_DPI = 100   # resolução da renderização das páginas
 
-# Cores disponíveis para grifos manuais — única fonte, usada por
-# ui/right_panel.py e ui/highlights_mixin.py.
+# Cores disponíveis para grifos manuais — única fonte da UI.
 HIGHLIGHT_COLORS = {
     "🟡 Amarelo": "#FFDD00",
     "🟢 Verde":   "#00E676",

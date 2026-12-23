@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 import data.prefs as prefs
+import data.vocabulary as vocab
 from config import C
 from core import dictionary as dic
 from core import translator as tr
@@ -249,6 +250,7 @@ class TranslatePopup(_RoundedPopup):
                  loading: bool = False, target_lang: str = "pt-BR"):
         super().__init__(parent)
         self._original = tr.clean_text(text)
+        self._source_lang = ""
         self._translated = ""
         self._target_lang = target_lang or "pt-BR"
 
@@ -309,6 +311,12 @@ class TranslatePopup(_RoundedPopup):
         self._copy_btn.clicked.connect(self._copy)
         self._copy_btn.setEnabled(False)
         footer.addWidget(self._copy_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._save_vocab_btn = QPushButton("Salvar")
+        self._save_vocab_btn.setObjectName("flat")
+        self._save_vocab_btn.setToolTip("Salvar no vocabulário (exportável para Anki)")
+        self._save_vocab_btn.clicked.connect(self._save_to_vocab)
+        self._save_vocab_btn.setEnabled(False)
+        footer.addWidget(self._save_vocab_btn, 0, Qt.AlignmentFlag.AlignLeft)
         footer.addStretch(1)
         footer.addWidget(self._muted("Esc para fechar"), 0, Qt.AlignmentFlag.AlignRight)
         outer.addLayout(footer)
@@ -341,20 +349,45 @@ class TranslatePopup(_RoundedPopup):
                                "Verifique sua rede e tente novamente.")
             self._translated = ""
             self._copy_btn.setEnabled(False)
+            self._save_vocab_btn.setEnabled(False)
+            self._save_vocab_btn.setText("Salvar")
         elif result and result.get("translation"):
             sl = tr.lang_label(result.get("source_lang"))
             tl = tr.lang_label(result.get("target_lang"))
             self._lang_tag.setText(f"{sl} → {tl}")
+            self._source_lang = result.get("source_lang") or ""
             self._translated = result["translation"]
             self._body.setText(self._translated)
             self._copy_btn.setText("Copiar tradução")
             self._copy_btn.setEnabled(True)
+            self._save_vocab_btn.setText("Salvar")
+            self._save_vocab_btn.setEnabled(True)
         else:
             self._lang_tag.setText("AUTO → PT-BR")
             self._body.setText("Tradução não disponível para este trecho.")
             self._translated = ""
             self._copy_btn.setEnabled(False)
+            self._save_vocab_btn.setEnabled(False)
+            self._save_vocab_btn.setText("Salvar")
         self._refit()
+
+    def _save_to_vocab(self):
+        if not self._translated:
+            return
+        book = ""
+        parent = self.parent()
+        if parent is not None and getattr(parent, "current_path", None):
+            import os
+            book = os.path.basename(parent.current_path)
+        vocab.add_entry(
+            self._original,
+            self._translated,
+            source_lang=self._source_lang,
+            target_lang=self._target_lang,
+            book=book,
+        )
+        self._save_vocab_btn.setText("Salvo ✓")
+        self._save_vocab_btn.setEnabled(False)
 
     def _refit(self):
         screen = QGuiApplication.primaryScreen().availableGeometry()

@@ -16,7 +16,7 @@ import json
 import zipfile
 from pathlib import Path
 
-from config import HIGHLIGHTS_FILE, HISTORY_FILE, LIBRARY_FILE, PREFS_FILE
+from config import HIGHLIGHTS_FILE, HISTORY_FILE, LIBRARY_FILE, PREFS_FILE, VOCABULARY_FILE
 from data._jsonio import save_json
 
 BACKUP_FILES = {
@@ -24,6 +24,7 @@ BACKUP_FILES = {
     "highlights.json": HIGHLIGHTS_FILE,
     "history.json": HISTORY_FILE,
     "prefs.json": PREFS_FILE,
+    "vocabulary.json": VOCABULARY_FILE,
 }
 
 # Formato raiz esperado de cada arquivo e tamanho máximo descompactado
@@ -33,6 +34,7 @@ _EXPECTED_TYPES = {
     "highlights.json": dict,
     "history.json": list,
     "prefs.json": dict,
+    "vocabulary.json": list,
 }
 MAX_ENTRY_BYTES = 50 * 1024 * 1024
 
@@ -94,6 +96,7 @@ def reload_caches() -> None:
     import data.history as history
     import data.library as library
     import data.prefs as prefs
+    import data.vocabulary as vocabulary
 
-    for mod in (library, highlights, history, prefs):
+    for mod in (library, highlights, history, prefs, vocabulary):
         mod.reload()

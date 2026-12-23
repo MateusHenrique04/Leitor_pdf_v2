@@ -24,6 +24,7 @@ history.json
 library.json
 highlights.json
 prefs.json
+vocabulary.json
 aplicar_fase2.py
 *.json.tmp
 *.json.corrupted
