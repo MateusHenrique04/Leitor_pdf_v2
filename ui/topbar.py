@@ -81,6 +81,8 @@ class TopBar(QFrame):
     sleep_timer_selected = Signal(int)  # minutos (0 = desligar)
     backup_requested = Signal()
     restore_requested = Signal()
+    offline_download_requested = Signal()
+    vocab_export_requested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -241,6 +243,12 @@ class TopBar(QFrame):
 
         menu.addSeparator()
         menu.addAction("Estatísticas de leitura…").triggered.connect(self.stats_clicked)
+        menu.addAction("Baixar livro para offline (áudio)…").triggered.connect(
+            self.offline_download_requested
+        )
+        menu.addAction("Exportar vocabulário (Anki)…").triggered.connect(
+            self.vocab_export_requested
+        )
         backup_menu = menu.addMenu("Backup dos dados")
         backup_menu.addAction("Fazer backup (.zip)…").triggered.connect(self.backup_requested)
         backup_menu.addAction("Restaurar backup (.zip)…").triggered.connect(self.restore_requested)

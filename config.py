@@ -93,6 +93,7 @@ GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
 COVERS_DIR      = BASE / ".covers"      # capas em cache da tela de biblioteca
 TTS_CACHE_DIR   = BASE / ".tts_cache"   # cache LRU em disco de áudio TTS
+OFFLINE_AUDIO_DIR = BASE / ".offline_audio"  # áudio de livros baixados para offline (sem LRU)
 TTS_CACHE_MAX_BYTES = 150 * 1024 * 1024  # 150 MB
 
 # Formatos aceitos pelo PyMuPDF (fitz.open).

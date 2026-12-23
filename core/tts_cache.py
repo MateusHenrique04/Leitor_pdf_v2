@@ -18,7 +18,7 @@ import threading
 import time
 from pathlib import Path
 
-from config import TTS_CACHE_DIR, TTS_CACHE_MAX_BYTES
+from config import OFFLINE_AUDIO_DIR, TTS_CACHE_DIR, TTS_CACHE_MAX_BYTES
 
 log = logging.getLogger(__name__)
 
@@ -35,6 +35,25 @@ def _paths(key: str, cache_dir: Path | None = None) -> tuple[Path, Path]:
     return base / f"{key}.mp3", base / f"{key}.json"
 
 
+def has_cached(
+    text: str,
+    voice: str,
+    speed_pct: int,
+    *,
+    cache_dir: Path | None = None,
+) -> bool:
+    """Retorna True se o par (.mp3, .json) já existe no diretório indicado
+    (ou em OFFLINE_AUDIO_DIR quando `cache_dir` é None)."""
+    key = cache_key(text, voice, speed_pct)
+    target_dirs = [Path(cache_dir)] if cache_dir is not None else [Path(OFFLINE_AUDIO_DIR), Path(TTS_CACHE_DIR)]
+    with _lock:
+        for base in target_dirs:
+            mp3_path, meta_path = _paths(key, base)
+            if mp3_path.exists() and meta_path.exists():
+                return True
+    return False
+
+
 def get(
     text: str,
     voice: str,
@@ -42,24 +61,30 @@ def get(
     *,
     cache_dir: Path | None = None,
 ) -> tuple[bytes, list[dict]] | None:
-    """Retorna `(audio_bytes, timings)` em cache ou `None`."""
+    """Retorna `(audio_bytes, timings)` em cache ou `None`.
+    Quando `cache_dir` não é informado, procura primeiro em
+    `OFFLINE_AUDIO_DIR` (livros baixados para offline, sem descarte LRU)
+    e depois em `TTS_CACHE_DIR`."""
     key = cache_key(text, voice, speed_pct)
-    mp3_path, meta_path = _paths(key, cache_dir)
+    target_dirs = [Path(cache_dir)] if cache_dir is not None else [Path(OFFLINE_AUDIO_DIR), Path(TTS_CACHE_DIR)]
     with _lock:
-        if not (mp3_path.exists() and meta_path.exists()):
-            return None
-        try:
-            audio = mp3_path.read_bytes()
-            timings = json.loads(meta_path.read_text(encoding="utf-8"))
-            if not audio or not isinstance(timings, list):
-                return None
-            now = time.time()
-            os.utime(mp3_path, (now, now))
-            os.utime(meta_path, (now, now))
-            return audio, timings
-        except Exception as e:
-            log.debug("Cache TTS inválido para %s: %s", key[:10], e)
-            return None
+        for base in target_dirs:
+            mp3_path, meta_path = _paths(key, base)
+            if not (mp3_path.exists() and meta_path.exists()):
+                continue
+            try:
+                audio = mp3_path.read_bytes()
+                timings = json.loads(meta_path.read_text(encoding="utf-8"))
+                if not audio or not isinstance(timings, list):
+                    continue
+                now = time.time()
+                os.utime(mp3_path, (now, now))
+                os.utime(meta_path, (now, now))
+                return audio, timings
+            except Exception as e:
+                log.debug("Cache TTS inválido para %s: %s", key[:10], e)
+                continue
+    return None
 
 
 def put(

@@ -33,6 +33,7 @@ book_keys.json
 .window_geometry
 .covers/
 .tts_cache/
+.offline_audio/
 *.bak
 *.bak_*
 .lercomigo.lock

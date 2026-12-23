@@ -37,6 +37,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QProgressDialog,
     QSpinBox,
     QStackedWidget,
     QVBoxLayout,
@@ -48,6 +49,7 @@ import data.highlights as highlights
 import data.history as hist
 import data.library as lib
 import data.prefs as prefs
+import data.vocabulary as vocab
 from config import (
     BASE,
     DEFAULT_FIT_MODE,
@@ -66,6 +68,7 @@ from config import (
 )
 from core.duration import BookTimeline
 from core.generation import GenerationGuard
+from core.offline_audio import collect_book_chunks, download_book_audio
 from core.pdf_renderer import PDFOpenError, PDFRenderer
 from core.player import Player
 from ui.appearance_popup import AppearancePopup
@@ -139,6 +142,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_search_done = Signal(int, list)
     sig_remote_progress = Signal(str, int, int)
     sig_tts_unavailable = Signal()
+    sig_offline_progress = Signal(int, int, int)
+    sig_offline_done = Signal(int, int, int, bool)
 
     # ──────────────────────────────────────────────────────────────
     # INIT
@@ -316,6 +321,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_lib_changed.connect(self._on_lib_changed)
         self.sig_remote_progress.connect(self._on_remote_progress)
         self.sig_tts_unavailable.connect(self._on_tts_unavailable)
+        self.sig_offline_progress.connect(self._on_offline_progress)
+        self.sig_offline_done.connect(self._on_offline_done)
 
         # Biblioteca (tela em grade)
         self.library_view.book_selected.connect(self._on_library_pick)
@@ -381,6 +388,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         tb.sleep_timer_selected.connect(self._set_sleep_timer)
         tb.backup_requested.connect(self._create_backup)
         tb.restore_requested.connect(self._restore_backup)
+        tb.offline_download_requested.connect(self._download_book_offline)
+        tb.vocab_export_requested.connect(self._export_vocabulary)
 
         # Sumário e grifos (popups)
         self.toc_popup.page_chosen.connect(self._goto_page_from_toc)
@@ -708,6 +717,107 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _open_stats_dialog(self):
         StatsDialog(self).exec()
+
+    def _export_vocabulary(self):
+        entries = vocab.all_entries()
+        if not entries:
+            QMessageBox.information(
+                self, "Vocabulário vazio",
+                "Nenhuma palavra salva ainda.\n\n"
+                "Traduza uma palavra ou trecho e clique em \"Salvar\" para montar sua lista.")
+            return
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "Exportar vocabulário para Anki", f"lercomigo_anki_{stamp}.tsv",
+            "Anki TSV (*.tsv);;CSV (*.csv);;Todos os arquivos (*.*)")
+        if not dest:
+            return
+        delim = ";" if dest.lower().endswith(".csv") else "\t"
+        try:
+            count = vocab.export_anki_csv(dest, delimiter=delim)
+        except Exception as e:
+            QMessageBox.critical(self, "Erro ao exportar", f"Não foi possível exportar:\n{e}")
+            return
+        QMessageBox.information(
+            self, "Vocabulário exportado",
+            f"{count} cartão(ões) exportado(s) para:\n{dest}\n\n"
+            "No Anki, use Arquivo → Importar.")
+
+    def _download_book_offline(self):
+        if not self.renderer or not self.current_path:
+            QMessageBox.information(
+                self, "Nenhum livro aberto",
+                "Abra um livro primeiro para baixar o áudio dele para uso offline.")
+            return
+        chunks = collect_book_chunks(self.renderer)
+        if not chunks:
+            QMessageBox.information(
+                self, "Sem texto",
+                "Este livro não possui texto selecionável para gerar áudio.")
+            return
+        if not ask_yes_no(
+            self, "Baixar áudio offline",
+            f"Gerar e salvar {len(chunks)} trecho(s) de áudio em disco para ouvir "
+            f"este livro sem internet?\n\nVoz: {self._pref_voice_name}\n"
+            f"Velocidade: {self._pref_speed_label}\n\n"
+            "Trechos já baixados serão pulados automaticamente."):
+            return
+
+        cancel_event = threading.Event()
+        dlg = QProgressDialog(
+            "Preparando áudio para uso offline…", "Cancelar", 0, len(chunks), self)
+        dlg.setWindowTitle("Download offline")
+        dlg.setWindowModality(Qt.WindowModality.WindowModal)
+        dlg.setMinimumDuration(0)
+        dlg.canceled.connect(cancel_event.set)
+        dlg.show()
+        self._offline_dialog = dlg
+        self._offline_cancel = cancel_event
+
+        voice = self._voice
+        speed = self._speed
+
+        def _worker():
+            done, total, failed = download_book_audio(
+                chunks,
+                voice,
+                speed,
+                cancel_event=cancel_event,
+                on_progress=lambda d, t, f: self.sig_offline_progress.emit(d, t, f) if self._alive else None,
+            )
+            if self._alive:
+                self.sig_offline_done.emit(done, total, failed, cancel_event.is_set())
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_offline_progress(self, done: int, total: int, failed: int):
+        dlg = getattr(self, "_offline_dialog", None)
+        if dlg is None:
+            return
+        dlg.setMaximum(max(1, total))
+        dlg.setValue(done)
+        extra = f" ({failed} falha(s))" if failed else ""
+        dlg.setLabelText(f"Baixando áudio offline: {done}/{total}{extra}")
+
+    def _on_offline_done(self, done: int, total: int, failed: int, cancelled: bool):
+        dlg = getattr(self, "_offline_dialog", None)
+        self._offline_dialog = None
+        if dlg is not None:
+            dlg.close()
+        if cancelled:
+            self.transport.show_status(
+                f"Download offline cancelado ({done}/{total} salvos — pode retomar depois).", False)
+        elif failed:
+            QMessageBox.warning(
+                self, "Download offline concluído com falhas",
+                f"{done - failed} de {total} trecho(s) salvo(s) para uso offline.\n"
+                f"{failed} trecho(s) falharam.\n\n"
+                "Você pode rodar novamente para baixar só o que faltou.")
+        else:
+            QMessageBox.information(
+                self, "Pronto para uso offline",
+                f"Todos os {total} trecho(s) de áudio foram salvos em disco.\n"
+                "Agora você pode ouvir este livro sem internet!")
 
     def _create_backup(self):
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
