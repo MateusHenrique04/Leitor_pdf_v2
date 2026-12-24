@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [BookEntity::class], version = 2, exportSchema = false)
+@Database(entities = [BookEntity::class], version = 3, exportSchema = false)
 abstract class LectorDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
 
@@ -22,13 +22,20 @@ abstract class LectorDatabase : RoomDatabase() {
             }
         }
 
+        /** v2 -> v3: adiciona estante/categoria do livro. */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE books ADD COLUMN bookshelf TEXT DEFAULT NULL")
+            }
+        }
+
         fun get(context: Context): LectorDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     LectorDatabase::class.java,
                     "lector.db",
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
     }
 }

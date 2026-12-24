@@ -34,9 +34,11 @@ class DownloadEstimatorTest {
     }
 
     @Test fun vozesOferecidas() {
-        assertEquals(3, Voices.ALL.size)
+        assertEquals(5, Voices.ALL.size)
         assertEquals("pt-BR-AntonioNeural", Voices.DEFAULT_ID)
         assertEquals("en-US", Voices.byId("en-US-GuyNeural")?.language)
         assertEquals("es-ES", Voices.byId("es-ES-AlvaroNeural")?.language)
+        assertEquals("de-DE", Voices.byId("de-DE-KillianNeural")?.language)
+        assertEquals("de-DE", Voices.byId("de-DE-KatjaNeural")?.language)
     }
 }

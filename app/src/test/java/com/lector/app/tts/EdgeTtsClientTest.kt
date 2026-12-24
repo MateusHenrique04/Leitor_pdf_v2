@@ -110,7 +110,7 @@ class EdgeTtsClientTest {
         assertTrue(url.startsWith("wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken="))
         assertTrue(url.contains("&ConnectionId="))
         assertTrue(url.contains("&Sec-MS-GEC=" + EdgeDrm.generateSecMsGec(1763553600.0, EdgeConstants.TRUSTED_CLIENT_TOKEN)))
-        assertTrue(url.endsWith("&Sec-MS-GEC-Version=1-143.0.3650.75"))
+        assertTrue(url.endsWith("&Sec-MS-GEC-Version=" + EdgeConstants.SEC_MS_GEC_VERSION))
         val h = t.headers.single()
         assertTrue(Regex("muid=[0-9A-F]{32};").matches(h.getValue("Cookie")))
         assertEquals("chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold", h["Origin"])

@@ -19,6 +19,8 @@ fun ThemeMode.label(): String = when (this) {
     ThemeMode.SYSTEM -> "Automático (sistema)"
     ThemeMode.LIGHT -> "Claro"
     ThemeMode.DARK -> "Escuro"
+    ThemeMode.SEPIA -> "Sépia (Papel)"
+    ThemeMode.OLED -> "Escuro OLED"
 }
 
 /**

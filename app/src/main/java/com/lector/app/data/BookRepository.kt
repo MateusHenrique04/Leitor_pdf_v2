@@ -27,6 +27,10 @@ class BookRepository(
 ) {
     fun observeAll(): Flow<List<BookEntity>> = dao.observeAll()
 
+    fun observeBookshelves(): Flow<List<String>> = dao.observeBookshelves()
+
+    suspend fun updateBookshelf(id: String, bookshelf: String?) = dao.updateBookshelf(id, bookshelf)
+
     suspend fun addFromUri(uri: Uri): AddBookResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         try {

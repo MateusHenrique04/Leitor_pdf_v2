@@ -1,40 +1,41 @@
-# Descrição técnica — Lector
+# Descrição técnica — Ler Comigo (Lector)
 
 ## 1. Objetivo
 
-O Lector é um leitor de arquivos PDF para Android, com biblioteca local, leitura página a página, narração por síntese de voz (on-line e em cache offline), destaque sincronizado por palavra e sincronização do progresso de leitura via Firebase.
+O **Ler Comigo** (identificador interno `com.lector.app`, anteriormente chamado Lector) é um leitor de arquivos PDF para Android, com biblioteca local organizada em grade ou lista (com capas em miniatura, busca, filtros e estantes), leitura página a página, narração por síntese de voz (on-line e em cache offline), destaque sincronizado por palavra personalizável, tradução offline via ML Kit e sincronização do progresso de leitura via Firebase.
 
-Este documento descreve o estado atual da implementação Android presente neste repositório, incluindo a integração já implementada com Firebase Authentication e Firebase Realtime Database para interoperar com a versão desktop.
+Este documento descreve o estado atual da implementação Android presente neste repositório, incluindo a integração com Firebase Authentication e Firebase Realtime Database para interoperar com a versão desktop.
 
-**Observação:** o código da versão desktop não faz parte deste repositório; aqui reside exclusivamente o aplicativo Android.
+**Observação:** o código da versão desktop não faz parte deste repositório; aqui reside exclusivamente o aplicativo Android. O nome visível ao usuário (`Ler Comigo`) é centralizado em `app/src/main/res/values/strings.xml` (`@string/app_name`), preservando `com.lector.app`, `LectorDatabase`, `LectorPrefs` e os nomes dos bancos como identificadores internos.
 
 ## 2. Estado atual do aplicativo Android
 
 ### Tecnologias
 
-- Kotlin (`2.0.20`) e Android SDK (`minSdk` 26, `compileSdk` 34, `targetSdk` 34, Java/Kotlin target 17, AGP `8.5.2`).
-- Jetpack Compose e Material 3 para a interface, com suporte a tema claro, escuro e automático do sistema (`ThemeMode`).
-- Room para persistência local em dois bancos separados:
-  - `lector.db` (`LectorDatabase`, versão 2 com `MIGRATION_1_2`) para livros e posições de leitura;
+- Kotlin (`2.0.20`), KSP (`2.0.20-1.0.25`) e Android SDK (`minSdk` 26, `compileSdk` 34, `targetSdk` 34, Java/Kotlin target 17, AGP `8.5.2`).
+- Jetpack Compose (`composeBom` `2024.09.00`) e Material 3 para a interface, com ícone adaptativo (`ic_launcher`, `ic_launcher_round`) e tema personalizado (`LectorTheme`) com suporte a `SYSTEM` (incluindo cores dinâmicas no Android 12+), `LIGHT`, `DARK`, `SEPIA` e `OLED`.
+- Room (`2.6.1`) para persistência local em dois bancos separados:
+  - `lector.db` (`LectorDatabase`, versão 3 com `MIGRATION_1_2` e `MIGRATION_2_3`) para livros, estantes e posições de leitura;
   - `audio.db` (`AudioDatabase`, versão 1) para trechos de áudio offline e estado de downloads.
-- DataStore Preferences (`lector_prefs`) para preferências do aplicativo (`voice`, `speed`, `download_wifi_only`, `download_charging_only`, `theme_mode`).
+- DataStore Preferences (`1.1.1`, arquivo `lector_prefs`) para preferências de narração, download, tema, layout da biblioteca e grifo.
 - `SharedPreferences` (`lector_sync`) para sessão de sincronização e identificador local do dispositivo.
-- `PdfRenderer` (renderização de páginas) e `PdfBox-Android` (`2.0.27.0`, extração de texto e geometria das palavras).
+- `PdfRenderer` (renderização de páginas e geração de capas em miniatura) e `PdfBox-Android` (`2.0.27.0`, extração de texto e geometria das palavras).
 - Media3/ExoPlayer (`1.4.1`) e `MediaSessionService` (`NarrationService`) para narração em primeiro e segundo plano com controles na notificação.
 - WorkManager (`2.9.1`) para downloads de áudio em segundo plano (`BookDownloadWorker`).
 - OkHttp (`4.12.0`) para comunicação WebSocket com o serviço de síntese de voz (Edge TTS) e chamadas REST ao Firebase.
+- Google ML Kit Translate (`com.google.mlkit:translate:17.0.3`) com `kotlinx-coroutines-play-services` (`1.8.1`) para tradução offline sob demanda no dispositivo.
 
 Não há dependências de SDKs do Firebase declaradas nos arquivos Gradle (`gradle/libs.versions.toml` e `app/build.gradle.kts`): a integração com Firebase é realizada diretamente por HTTP REST sobre OkHttp.
 
 ### Organização por responsabilidades
 
-- `ui/library/`: biblioteca, importação/remoção de PDFs e diálogo de login (`LibraryScreen`, `LibraryViewModel`, `SyncLoginDialog`).
-- `ui/reader/`: leitura, renderização em canvas, zoom/pan, destaque de palavras, controles de narração e prompt de sincronização (`ReaderScreen`, `ReaderViewModel`, `PageCanvas`, `PageViewState`).
-- `ui/downloads/`: folha inferior de voz, diagnóstico de texto e gerenciamento de downloads offline (`AudioSheet`, `DownloadsViewModel`).
-- `ui/theme/`: menu de seleção de tema e acesso às ações de conta da sincronização (`ThemeModeMenu`).
+- `ui/library/`: biblioteca em grade de capas ou lista detalhada, busca por título, filtros (`Todos`, `Em Leitura`, `Concluídos`, `Offline`), filtro e diálogo de estantes/categorias (`BookshelfDialog`), importação/remoção de PDFs e diálogo de login (`LibraryScreen`, `LibraryViewModel`, `SyncLoginDialog`).
+- `ui/reader/`: leitura, renderização em canvas, zoom/pan, destaque de palavras com cantos arredondados e cores/modos configuráveis, controles de narração, submenu de tema, folha de tradução offline e prompt de sincronização (`ReaderScreen`, `ReaderViewModel`, `PageCanvas`, `PageViewState`, `TranslationSheet`).
+- `ui/downloads/`: folha inferior com seleção de voz em cartões (`VoiceCardOption`), configuração de modo e cor do grifo, diagnóstico de texto e gerenciamento de downloads offline (`AudioSheet`, `DownloadsViewModel`).
+- `ui/theme/`: esquemas de cor (`Light`, `Dark`, `Sepia`, `OLED` e cores dinâmicas no Android 12+ em `LectorTheme`) e menu de seleção de tema/conta de sincronização (`ThemeModeMenu`).
 - `data/`: entidades, DAO, repositório, bancos Room, índice em arquivo, chave SHA-256 e preferências (`BookEntity`, `BookDao`, `BookRepository`, `LectorDatabase`, `BookIndexStore`, `BookKey`, `LectorPrefs`), além do subpacote `data/audio/` (`AudioDatabase`, `AudioDao`, `AudioEntities`).
-- `domain/`: regras independentes de interface, como progresso (`ReadingProgress`), planejamento de trechos (`ChunkPlanner`, `BookIndexer`, `BookIndexCodec`), limpeza/divisão de texto, sincronização palavra a áudio (`WordSyncEngine`, `WordClock`, `HighlightBuilder`), políticas de renderização/cache (`RenderPolicy`, `RevealPolicy`, `CachePolicy`) e lista de vozes (`Voices`).
-- `pdf/`: abertura/renderização (`PdfPageRenderer`), extração de texto (`PdfEngine`) e ferramenta de diagnóstico (`TextProbe`).
+- `domain/`: regras independentes de interface, como progresso (`ReadingProgress`), planejamento de trechos (`ChunkPlanner`, `BookIndexer`, `BookIndexCodec`), limpeza/divisão de texto, sincronização palavra a áudio (`WordSyncEngine`, `WordClock`, `HighlightBuilder`), políticas de renderização/cache (`RenderPolicy`, `RevealPolicy`, `CachePolicy`), tradução offline (`MlKitTranslator`, `TranslationUiState`) e lista de vozes (`Voices`).
+- `pdf/`: abertura/renderização (`PdfPageRenderer`), geração e cache de capas (`BookCoverProvider`), extração de texto (`PdfEngine`) e ferramenta de diagnóstico (`TextProbe`).
 - `player/`: motor de narração (`NarrationEngine`) e serviço de mídia (`NarrationService`).
 - `download/`: orquestração de downloads paralelos, cache em disco e notificações (`BookDownloader`, `BookDownloadWorker`, `DownloadManager`, `RoomDownloadStore`, `EdgeSynthesizer`, `AudioFiles`, `DownloadNotifications`, `DownloadActionReceiver`).
 - `tts/`: cliente WebSocket, DRM e protocolo Edge TTS (`EdgeTtsClient`, `EdgeProtocol`, `EdgeDrm`, `EdgeTransport`, `MiniJson`).
@@ -44,13 +45,13 @@ A navegação atual alterna entre biblioteca e leitor por estado na `MainActivit
 
 ### Persistência local
 
-#### Banco da biblioteca (`lector.db`, `LectorDatabase` v2)
+#### Banco da biblioteca (`lector.db`, `LectorDatabase` v3)
 
 A entidade `BookEntity` (tabela `books`, índice único em `uri`) contém:
 
 | Campo | Significado |
 |---|---|
-| `id` | UUID criado localmente para o registro do livro (usado também pelo cache de índice e áudio) |
+| `id` | UUID criado localmente para o registro do livro (usado também pelo cache de índice, capas e áudio) |
 | `uri` | URI local do PDF concedida pelo Storage Access Framework |
 | `title` | Título apresentado na biblioteca (derivado do nome do arquivo via `BookTitle`) |
 | `totalPages` | Quantidade de páginas |
@@ -61,17 +62,32 @@ A entidade `BookEntity` (tabela `books`, índice único em `uri`) contém:
 | `lastOpenedAt` | Data da última abertura/atualização (epoch ms) |
 | `bookKey` | Hash SHA-256 do conteúdo do PDF em hexadecimal minúsculo (`null` até ser calculado) |
 | `positionUpdatedAt` | Timestamp local (ms, default `0`) da última gravação de posição (`updatePosition`) |
+| `bookshelf` | Estante/categoria atribuída localmente ao livro (`null` se não houver; adicionada na `MIGRATION_2_3`) |
 
 A URI depende do dispositivo e das permissões persistentes do SAF no Android, não sendo compartilhada com outras plataformas. O arquivo PDF em si não é enviado à nuvem.
 
 A posição é salva via `BookRepository.savePosition` durante a navegação manual (`ReaderViewModel.showPage`) e durante a narração (`NarrationEngine`). Ao abrir o livro, o leitor restaura `lastPage`; ao retomar a narração na mesma página salva, utiliza `lastPage` e `lastChunkIndex`. Internamente, a página usa índice base zero e é exibida ao usuário começando em um (`ReadingProgress`).
 
-#### Cache de índice, áudio offline e preferências
+#### Cache de índice, capas, áudio offline e preferências
 
 - **Índice de narração (`BookIndexStore`):** gravado atomicamente em `filesDir/index/{bookId}.v{VERSION}.idx` e removido ao excluir o livro.
+- **Capas em miniatura (`BookCoverProvider`):** a primeira página de cada PDF é renderizada em PNG (~240 px de largura) e armazenada em `cacheDir/covers/{bookId}.png` para exibição na biblioteca.
 - **Áudio offline (`audio.db` + `AudioFiles`):** `AudioChunkEntity` indexa trechos por `(bookId, voice, plannerVersion, chunkIndex)` com MP3 em `filesDir/tts/{bookId}/{voz}/{índice}.mp3` e tempos de palavras serializados (`TimingsCodec`); `DownloadJobEntity` acompanha pedidos de download por `(bookId, voice)`.
-- **Preferências (`LectorPrefs` em `lector_prefs`):** `voice` (padrão `pt-BR-AntonioNeural`; opções `Antonio`, `Guy` e `Alvaro`), `speed` (0.5x a 2.5x), `download_wifi_only`, `download_charging_only` e `theme_mode` (`SYSTEM`, `LIGHT`, `DARK`).
+- **Preferências (`LectorPrefs` em `lector_prefs`):**
+  - `voice`: padrão `pt-BR-AntonioNeural`; 5 vozes em `Voices` — `Antonio` (`pt-BR`), `Guy` (`en-US`), `Alvaro` (`es-ES`), `Killian` (`de-DE`) e `Katja` (`de-DE`);
+  - `speed`: velocidade de narração (0.5x a 2.5x);
+  - `download_wifi_only` e `download_charging_only`: restrições para downloads em segundo plano;
+  - `theme_mode`: `SYSTEM`, `LIGHT`, `DARK`, `SEPIA` ou `OLED`;
+  - `library_layout_mode`: `GRID` (padrão) ou `LIST`;
+  - `highlight_mode`: `CHUNK_AND_WORD` (padrão) ou `WORD_ONLY`;
+  - `highlight_color`: `AMBER` (padrão), `BLUE`, `GREEN` ou `RED`.
 - **Sessão de sincronização (`SyncStore` em `lector_sync`):** armazena `device_id` (aleatório, formato `android-<8 hex>`), `email` e `refresh_token`. A senha do usuário nunca é persistida.
+
+### Tradução offline (ML Kit)
+
+- Acionada no leitor pelo botão de tradução na barra superior (`ReaderScreen` → `openTranslationDialog`) ou pelo toque em uma palavra na página (`translateWordAt`).
+- `MlKitTranslator` usa o cliente do ML Kit Translate (`Translation.getClient`), baixa automaticamente o modelo do par de idiomas sob demanda (`downloadModelIfNeeded`) e realiza a tradução em `Dispatchers.IO`.
+- `TranslationSheet` exibe seleção de idiomas de origem/destino, campo editável com rolagem vertical, estado de carregamento, erro ou resultado traduzido.
 
 ## 3. Sincronização mobile–desktop (implementação atual com Firebase)
 
@@ -127,8 +143,8 @@ users/{uid}/books/{bookKey}: {
 
 ## 4. Limitações atuais e pontos pendentes
 
-- **Escopo dos dados sincronizados:** apenas `lastPage`, `finished`, `updatedAt` e `deviceId` são enviados/lidos no Realtime Database. `lastChunkIndex`, metadados (`title`, `totalPages`), exclusões de livros, arquivos PDF, áudios baixados e preferências (`LectorPrefs`) permanecem exclusivamente locais.
-- **Indicador `finished`:** o campo existe no `BookEntity`, no `BookDao.setFinished` e no payload do `FirebaseRest`, mas atualmente nenhuma ação de interface ou leitor altera `finished` para `true` no app Android.
+- **Escopo dos dados sincronizados:** apenas `lastPage`, `finished`, `updatedAt` e `deviceId` são enviados/lidos no Realtime Database. `lastChunkIndex`, `bookshelf`, metadados (`title`, `totalPages`), exclusões de livros, capas em cache, arquivos PDF, áudios baixados e preferências (`LectorPrefs`) permanecem exclusivamente locais.
+- **Indicador `finished`:** o campo existe no `BookEntity`, no `BookDao.setFinished`, no filtro `Concluídos` da biblioteca e no payload do `FirebaseRest`, mas atualmente nenhuma ação de interface ou leitor altera `finished` para `true` no app Android.
 - **Resiliência offline (outbox):** não há fila persistente em Room nem agendamento via WorkManager para reenviar alterações quando o dispositivo fica offline durante a leitura; se o `PUT` falhar, a posição permanece salva apenas localmente até uma nova mudança de página ou reabertura do livro com conexão.
 - **Associação entre arquivos distintos:** se o PDF tiver bytes diferentes entre desktop e Android (ex.: reexportado), o SHA-256 será diferente e não haverá correspondência automática nem interface de associação manual.
 - **Configuração e segurança no projeto Firebase:** as regras de segurança do Realtime Database (garantindo acesso restrito a `auth.uid == $uid` e validação de campos/timestamp) devem estar configuradas no console do Firebase. As chaves cliente atuais (`API_KEY` e `DB_URL`) estão definidas em `FirebaseConfig` (`FirebaseRest.kt`).

@@ -13,6 +13,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.lector.app.data.BookEntity
 import com.lector.app.data.BookRepository
+import com.lector.app.data.HighlightColor
+import com.lector.app.data.HighlightMode
 import com.lector.app.data.LectorDatabase
 import com.lector.app.data.LectorPrefs
 import com.lector.app.data.BookIndexStore
@@ -89,6 +91,22 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
     private val repo = BookRepository(app, LectorDatabase.get(app).bookDao())
     private val prefs = LectorPrefs(app)
     private val sync = SyncManager.get(app)
+
+    val highlightMode: StateFlow<HighlightMode> = prefs.highlightMode.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), HighlightMode.CHUNK_AND_WORD
+    )
+
+    val highlightColor: StateFlow<HighlightColor> = prefs.highlightColor.stateIn(
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), HighlightColor.AMBER
+    )
+
+    fun setHighlightMode(mode: HighlightMode) {
+        viewModelScope.launch { prefs.setHighlightMode(mode) }
+    }
+
+    fun setHighlightColor(color: HighlightColor) {
+        viewModelScope.launch { prefs.setHighlightColor(color) }
+    }
 
     /** Pergunta "ir para a página do outro aparelho?" (null = nada a perguntar). */
     private val _syncPrompt = MutableStateFlow<SyncPrompt?>(null)

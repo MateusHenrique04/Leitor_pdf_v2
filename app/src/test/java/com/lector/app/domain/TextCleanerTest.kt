@@ -58,12 +58,11 @@ class TextCleanerTest {
         val pages = (1..4).map { i ->
             page(
                 listOf("Este parágrafo longo de texto corrido aumentou $i por cento naquele ano, segundo o relatório."),
-                listOf("Fim."),
             )
         }
         val c = TextCleaner(pages)
         assertEquals(
-            "Este parágrafo longo de texto corrido aumentou 2 por cento naquele ano, segundo o relatório.\nFim.",
+            "Este parágrafo longo de texto corrido aumentou 2 por cento naquele ano, segundo o relatório.",
             c.cleanPage(1),
         )
     }

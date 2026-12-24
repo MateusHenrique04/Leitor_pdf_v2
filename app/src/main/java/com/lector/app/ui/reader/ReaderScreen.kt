@@ -3,31 +3,43 @@ package com.lector.app.ui.reader
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
-import android.os.SystemClock
 import android.os.Build
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,43 +57,48 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.lector.app.data.LectorPrefs
 import com.lector.app.data.ThemeMode
-import com.lector.app.ui.downloads.AudioSheet
-import com.lector.app.ui.theme.label
 import com.lector.app.domain.FitMode
 import com.lector.app.domain.NarrationState
 import com.lector.app.domain.NarrationStatus
 import com.lector.app.domain.PageNavigator
 import com.lector.app.domain.RenderPolicy
+import com.lector.app.ui.downloads.AudioSheet
+import com.lector.app.ui.theme.label
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Tempo sem toques até as barras do leitor sumirem. */
 private const val BARS_HIDE_MS = 4_000L
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,9 +111,10 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     val probe by vm.probeReport.collectAsStateWithLifecycle()
     val narration by vm.narration.collectAsStateWithLifecycle()
     val highlight by vm.highlight.collectAsStateWithLifecycle()
+    val highlightMode by vm.highlightMode.collectAsStateWithLifecycle()
+    val highlightColor by vm.highlightColor.collectAsStateWithLifecycle()
     val syncPrompt by vm.syncPrompt.collectAsStateWithLifecycle()
-    // Android 13+: pede a permissão de notificações na 1ª vez que o usuário toca em "Ouvir" (a notificação traz
-    // os controles com a tela apagada). Negada, a narração funciona do mesmo jeito, só sem a notificação visível.
+
     val context = LocalContext.current
     var askedNotifications by rememberSaveable { mutableStateOf(false) }
     val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -116,7 +134,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     val indexState by vm.indexState.collectAsStateWithLifecycle()
     val translationState by vm.translationState.collectAsStateWithLifecycle()
     val pageState = rememberSaveable(saver = PageViewState.Saver) { PageViewState() }
-    // Acompanha a palavra grifada (a cada palavra: com zoom a página desliza junto; ver RevealPolicy).
+
     val shown = (uiState as? ReaderUiState.Ready)?.page
     LaunchedEffect(highlight?.page, highlight?.word, shown) {
         val h = highlight ?: return@LaunchedEffect
@@ -129,9 +147,6 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     var themeMenuOpen by remember { mutableStateOf(false) }
     val ready = uiState as? ReaderUiState.Ready
 
-    // Barras que somem sozinhas: ficam SOBREPOSTAS à página (não mudam o tamanho dela, então o zoom não é
-    // reposicionado quando elas aparecem ou somem). Um toque na página alterna; qualquer toque nas barras
-    // reinicia a contagem. Com menu, diálogo ou folha de áudio abertos, elas ficam.
     var barsVisible by rememberSaveable { mutableStateOf(true) }
     val lastTouch = remember { LongArray(1) { SystemClock.uptimeMillis() } }
     val showBars = barsVisible || ready == null
@@ -151,17 +166,14 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     }
     val toggleBars = { barsVisible = !showBars }
 
-    // Tema do app (a escolha também existe na biblioteca).
     val themePrefs = remember { LectorPrefs(app) }
     val themeMode by themePrefs.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
     val scope = rememberCoroutineScope()
 
-    // Página nova: reposiciona (topo, centralizada).
     LaunchedEffect(ready?.page, ready?.pageSize) {
         ready?.let { pageState.onPageChanged(it.pageSize) }
     }
 
-    // Pede imagem nítida quando a escala muda (com pequena espera, para a pinça não renderizar a cada quadro).
     LaunchedEffect(ready?.page, rendered?.page, rendered?.pixelsPerPoint) {
         val r = ready ?: return@LaunchedEffect
         snapshotFlow { pageState.scale to pageState.viewport }.collectLatest { (scale, _) ->
@@ -195,6 +207,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                         state = pageState,
                         rendered = rendered,
                         highlight = highlight,
+                        highlightMode = highlightMode,
+                        highlightColor = highlightColor,
                         onSwipePage = { dir -> if (dir > 0) vm.next() else vm.prev() },
                         onTap = toggleBars,
                         onLongPress = { screenOffset ->
@@ -206,13 +220,16 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                     )
             }
 
-            // Topo: barra de título e, logo abaixo, a faixa de preparo do livro. Sobrepostos à página.
+            // Topo: Barra translúcida com título, menu de opções e tema
             Column(Modifier.align(Alignment.TopCenter)) {
                 AnimatedVisibility(visible = showBars, enter = fadeIn(), exit = fadeOut()) {
                     TopAppBar(
                         modifier = Modifier.observeTouches { lastTouch[0] = SystemClock.uptimeMillis() },
                         windowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
-                        title = { Text(ready?.title ?: "Lector", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        ),
+                        title = { Text(ready?.title ?: "Lector", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold) },
                         navigationIcon = {
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar à biblioteca")
@@ -220,7 +237,12 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                         },
                         actions = {
                             if (ready != null) {
-                                TextButton(onClick = { showAudio = true }) { Text("Áudio") }
+                                IconButton(onClick = { showAudio = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Configurar áudio")
+                                }
+                                IconButton(onClick = { vm.openTranslationDialog() }) {
+                                    Icon(Icons.Default.Translate, contentDescription = "Traduzir texto")
+                                }
                                 Box {
                                     IconButton(onClick = { menuOpen = true }) {
                                         Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
@@ -240,17 +262,12 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                                         )
                                         DropdownMenuItem(text = { Text("Aumentar zoom") }, onClick = { menuOpen = false; pageState.zoomStep(+1) })
                                         DropdownMenuItem(
-                                            text = { Text("Tema: ${themeMode.label()}") },
+                                            text = { Text("Tema de leitura: ${themeMode.label()}") },
                                             onClick = { menuOpen = false; themeMenuOpen = true },
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text("Traduzir texto...") },
-                                            onClick = { menuOpen = false; vm.openTranslationDialog() },
-                                        )
                                     }
-                                    // Escolha do tema: Automático, Claro ou Escuro.
                                     DropdownMenu(expanded = themeMenuOpen, onDismissRequest = { themeMenuOpen = false }) {
-                                        ThemeMode.values().forEach { mode ->
+                                        ThemeMode.entries.forEach { mode ->
                                             DropdownMenuItem(
                                                 text = { Text((if (mode == themeMode) "✓  " else "     ") + mode.label()) },
                                                 onClick = {
@@ -268,7 +285,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                 IndexBanner(indexState, onRetry = vm::retryIndex)
             }
 
-            // Base: controles de narração e navegação. Também sobrepostos.
+            // Base: Mini-Player Flutuante de Áudio & Navegador de Páginas
             ready?.let { r ->
                 AnimatedVisibility(
                     visible = showBars,
@@ -276,8 +293,12 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                     enter = fadeIn(),
                     exit = fadeOut(),
                 ) {
-                    Box(Modifier.observeTouches { lastTouch[0] = SystemClock.uptimeMillis() }) {
-                        PageNavBar(
+                    Box(
+                        Modifier
+                            .padding(horizontal = 16.dp, vertical = 16.dp)
+                            .observeTouches { lastTouch[0] = SystemClock.uptimeMillis() },
+                    ) {
+                        FloatingAudioPillPlayer(
                             indexInfo = indexInfo(indexState, r.page, narration, vm.isMine(narration)),
                             narrationEnabled = indexState is IndexState.Ready,
                             narration = narration,
@@ -292,6 +313,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                             onNext = vm::next,
                             onSeek = vm::goTo,
                             onLabelClick = { showJump = true },
+                            onOpenAudioSheet = { showAudio = true },
                         )
                     }
                 }
@@ -345,6 +367,174 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     )
 }
 
+/** Mini-Player Flutuante estilo Speechify/Spotify em formato de Pílula. */
+@Composable
+private fun FloatingAudioPillPlayer(
+    indexInfo: String,
+    narrationEnabled: Boolean,
+    narration: NarrationState,
+    narrationMine: Boolean,
+    onToggleNarration: () -> Unit,
+    onNarrationPrev: () -> Unit,
+    onNarrationNext: () -> Unit,
+    onSpeed: (Float) -> Unit,
+    page: Int,
+    total: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Int) -> Unit,
+    onLabelClick: () -> Unit,
+    onOpenAudioSheet: () -> Unit,
+) {
+    var sliderValue by remember(page) { mutableFloatStateOf(page.toFloat()) }
+    val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+    val active = narrationMine && (narration.status == NarrationStatus.PLAYING || narration.status == NarrationStatus.LOADING)
+
+    Surface(
+        shape = RoundedCornerShape(28.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            // Linha do Índice / Informações da narração
+            Text(
+                text = indexInfo,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                minLines = 1,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+
+            Spacer(Modifier.height(4.dp))
+
+            // Controles de Player TTS em Pílula
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Botão de Velocidade
+                Surface(
+                    onClick = {
+                        val i = speeds.indexOfFirst { it == narration.speed }
+                        onSpeed(speeds[(i + 1) % speeds.size])
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        text = "${narration.speed.toString().replace('.', ',')}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+
+                // Trecho Anterior
+                IconButton(
+                    onClick = onNarrationPrev,
+                    enabled = narrationEnabled && narrationMine,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastRewind,
+                        contentDescription = "Trecho anterior",
+                    )
+                }
+
+                // Botão Principal Play/Pause Circular
+                Surface(
+                    onClick = onToggleNarration,
+                    enabled = narrationEnabled,
+                    shape = CircleShape,
+                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (narration.status == NarrationStatus.LOADING) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                strokeWidth = 2.5.dp,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (active) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (active) "Pausar" else "Ouvir",
+                                tint = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(30.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Próximo Trecho
+                IconButton(
+                    onClick = onNarrationNext,
+                    enabled = narrationEnabled && narrationMine,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FastForward,
+                        contentDescription = "Próximo trecho",
+                    )
+                }
+
+                // Opções de Voz / Áudio
+                IconButton(onClick = onOpenAudioSheet) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Configurar áudio",
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Barra de Progresso e Navegação por Páginas
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                IconButton(onClick = onPrev, enabled = page > 0, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Página anterior", modifier = Modifier.size(20.dp))
+                }
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { sliderValue = it },
+                    onValueChangeFinished = { onSeek(sliderValue.roundToInt()) },
+                    valueRange = 0f..max(1, total - 1).toFloat(),
+                    enabled = total > 1,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onNext, enabled = page < total - 1, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Próxima página", modifier = Modifier.size(20.dp))
+                }
+            }
+
+            // Rótulo da Página Atual
+            Text(
+                text = "${sliderValue.roundToInt() + 1} de $total",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onLabelClick)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+    }
+}
+
 /** Faixa fina no topo: progresso ao preparar o livro (1ª vez) ou erro com "Tentar de novo". */
 @Composable
 private fun IndexBanner(state: IndexState, onRetry: () -> Unit) {
@@ -375,7 +565,6 @@ private fun IndexBanner(state: IndexState, onRetry: () -> Unit) {
     }
 }
 
-/** Texto temporário (Fases 6a/6b), sempre 2 linhas para a altura da barra não mudar. */
 private fun indexInfo(state: IndexState, page: Int, narration: NarrationState, mine: Boolean): String {
     if (mine && narration.status != NarrationStatus.IDLE) {
         val chunk = narration.chunk
@@ -384,94 +573,23 @@ private fun indexInfo(state: IndexState, page: Int, narration: NarrationState, m
         val word = narration.timings.getOrNull(narration.wordIndex)?.word.orEmpty()
         val status = when (narration.status) {
             NarrationStatus.LOADING -> "sintetizando…"
-            NarrationStatus.PLAYING -> "falando: $word" + if (narration.fromCache) "  •  offline" else ""
+            NarrationStatus.PLAYING -> "falando: $word" + if (narration.fromCache) " • offline" else ""
             NarrationStatus.PAUSED -> "pausado"
             NarrationStatus.ENDED -> "fim do livro"
             NarrationStatus.ERROR -> "erro: ${narration.error.orEmpty()}"
             NarrationStatus.IDLE -> ""
         }
-        return "$where\n$status"
+        return "$where • $status"
     }
     return when (state) {
         is IndexState.Ready -> {
             val here = state.index.chunksStartingOn(page).size
-            val origem = if (state.fromCache) "do arquivo" else "montado em %.1f s".format(java.util.Locale.US, state.buildMs / 1000.0)
-            "Narração: ${state.index.chunks.size} trechos ($origem) | começam nesta página: $here\n "
+            "Narração: ${state.index.chunks.size} trechos | começam nesta página: $here"
         }
-        IndexState.NoText -> "Narração: este PDF não tem texto (escaneado?)\n "
-        is IndexState.Building -> "Narração: preparando o livro…\n "
-        is IndexState.Failed -> "Narração: indisponível\n "
-        IndexState.Idle -> " \n "
-    }
-}
-
-@Composable
-private fun PageNavBar(
-    indexInfo: String,
-    narrationEnabled: Boolean,
-    narration: NarrationState,
-    narrationMine: Boolean,
-    onToggleNarration: () -> Unit,
-    onNarrationPrev: () -> Unit,
-    onNarrationNext: () -> Unit,
-    onSpeed: (Float) -> Unit,
-    page: Int,
-    total: Int,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onSeek: (Int) -> Unit,
-    onLabelClick: () -> Unit,
-) {
-    var sliderValue by remember(page) { mutableFloatStateOf(page.toFloat()) }
-    Surface(tonalElevation = 3.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-            // Temporário (Fase 6a). Sempre uma linha, para a altura da barra não mudar e o zoom não ser reposicionado.
-            Text(
-                indexInfo,
-                style = MaterialTheme.typography.labelSmall,
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
-            // Controles da narração (sempre presentes; desabilitados até o índice ficar pronto).
-            val speeds = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
-            val active = narrationMine && (narration.status == NarrationStatus.PLAYING || narration.status == NarrationStatus.LOADING)
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onNarrationPrev, enabled = narrationEnabled && narrationMine) { Text("Anterior") }
-                TextButton(onClick = onToggleNarration, enabled = narrationEnabled) { Text(if (active) "Pausar" else "Ouvir") }
-                TextButton(onClick = onNarrationNext, enabled = narrationEnabled && narrationMine) { Text("Próximo") }
-                TextButton(onClick = {
-                    val i = speeds.indexOfFirst { it == narration.speed }
-                    onSpeed(speeds[(i + 1) % speeds.size])
-                }) { Text(narration.speed.toString().replace('.', ',') + "x") }
-            }
-            Text(
-                "${sliderValue.roundToInt() + 1} / $total  (toque para ir a uma página)",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.align(Alignment.CenterHorizontally).clickable(onClick = onLabelClick).padding(4.dp),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPrev, enabled = page > 0) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Página anterior")
-                }
-                Slider(
-                    value = sliderValue,
-                    onValueChange = { sliderValue = it },
-                    onValueChangeFinished = { onSeek(sliderValue.roundToInt()) },
-                    valueRange = 0f..max(1, total - 1).toFloat(),
-                    enabled = total > 1,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onNext, enabled = page < total - 1) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Próxima página")
-                }
-            }
-        }
+        IndexState.NoText -> "Narração: este PDF não tem texto (escaneado?)"
+        is IndexState.Building -> "Narração: preparando o livro…"
+        is IndexState.Failed -> "Narração: indisponível"
+        IndexState.Idle -> ""
     }
 }
 
@@ -497,7 +615,6 @@ private fun JumpToPageDialog(total: Int, onDismiss: () -> Unit, onConfirm: (Int)
     )
 }
 
-/** Avisa a cada toque dentro da área (sem consumir o evento), para reiniciar a contagem das barras. */
 private fun Modifier.observeTouches(onTouch: () -> Unit): Modifier = pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {

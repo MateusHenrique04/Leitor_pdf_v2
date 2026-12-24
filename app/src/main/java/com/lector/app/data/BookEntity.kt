@@ -27,4 +27,6 @@ data class BookEntity(
     val bookKey: String? = null,
     /** Quando a página foi salva pela última vez (ms). 0 = nunca. Serve para comparar com a nuvem. */
     @ColumnInfo(defaultValue = "0") val positionUpdatedAt: Long = 0,
+    /** Estante/Categoria do livro (ex: "Romance", "Técnico", "Ficção"). Null se não estiver em estante. */
+    val bookshelf: String? = null,
 )

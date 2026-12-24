@@ -6,8 +6,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +19,7 @@ import com.lector.app.data.LectorPrefs
 import com.lector.app.data.ThemeMode
 import com.lector.app.ui.library.LibraryScreen
 import com.lector.app.ui.reader.ReaderScreen
+import com.lector.app.ui.theme.LectorTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
@@ -32,22 +31,24 @@ class MainActivity : ComponentActivity() {
         val initialTheme = runBlocking { prefs.themeMode.first() }
         setContent {
             val themeMode by prefs.themeMode.collectAsStateWithLifecycle(initialValue = initialTheme)
-            val dark = when (themeMode) {
-                ThemeMode.SYSTEM -> isSystemInDarkTheme()
-                ThemeMode.LIGHT -> false
-                ThemeMode.DARK -> true
-            }
-            val scheme = if (dark) darkColorScheme() else lightColorScheme()
-            val view = LocalView.current
-            // Barras do sistema (status e navegação) acompanham o tema.
-            SideEffect {
-                window.statusBarColor = scheme.surface.toArgb()
-                window.navigationBarColor = scheme.surface.toArgb()
-                val controller = WindowCompat.getInsetsController(window, view)
-                controller.isAppearanceLightStatusBars = !dark
-                controller.isAppearanceLightNavigationBars = !dark
-            }
-            MaterialTheme(colorScheme = scheme) {
+            LectorTheme(themeMode = themeMode) {
+                val scheme = MaterialTheme.colorScheme
+                val systemInDark = isSystemInDarkTheme()
+                val isLight = when (themeMode) {
+                    ThemeMode.SYSTEM -> !systemInDark
+                    ThemeMode.LIGHT, ThemeMode.SEPIA -> true
+                    ThemeMode.DARK, ThemeMode.OLED -> false
+                }
+                val view = LocalView.current
+                // Barras do sistema (status e navegação) acompanham o tema.
+                SideEffect {
+                    window.statusBarColor = scheme.surface.toArgb()
+                    window.navigationBarColor = scheme.surface.toArgb()
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = isLight
+                    controller.isAppearanceLightNavigationBars = isLight
+                }
+
                 // Navegação simples por estado (sem biblioteca de navegação por enquanto).
                 var openBookId by rememberSaveable { mutableStateOf<String?>(null) }
                 val id = openBookId

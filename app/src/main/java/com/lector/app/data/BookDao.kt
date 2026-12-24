@@ -33,6 +33,12 @@ interface BookDao {
     @Query("UPDATE books SET finished = :finished WHERE id = :id")
     suspend fun setFinished(id: String, finished: Boolean)
 
+    @Query("UPDATE books SET bookshelf = :bookshelf WHERE id = :id")
+    suspend fun updateBookshelf(id: String, bookshelf: String?)
+
+    @Query("SELECT DISTINCT bookshelf FROM books WHERE bookshelf IS NOT NULL AND bookshelf != '' ORDER BY bookshelf ASC")
+    fun observeBookshelves(): Flow<List<String>>
+
     @Query("UPDATE books SET lastOpenedAt = :now WHERE id = :id")
     suspend fun touch(id: String, now: Long)
 

@@ -10,6 +10,8 @@ object Voices {
         VoiceOption(DEFAULT_ID, "Antonio (português do Brasil)", "pt-BR"),
         VoiceOption("en-US-GuyNeural", "Guy (inglês dos EUA)", "en-US"),
         VoiceOption("es-ES-AlvaroNeural", "Alvaro (espanhol da Espanha)", "es-ES"),
+        VoiceOption("de-DE-KillianNeural", "Killian (alemão da Alemanha)", "de-DE"),
+        VoiceOption("de-DE-KatjaNeural", "Katja (alemão da Alemanha)", "de-DE"),
     )
 
     fun byId(id: String): VoiceOption? = ALL.firstOrNull { it.id == id }

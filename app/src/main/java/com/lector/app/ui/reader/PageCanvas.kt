@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
@@ -30,23 +31,48 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.lector.app.data.HighlightColor
+import com.lector.app.data.HighlightMode
 import com.lector.app.domain.Highlight
 import com.lector.app.domain.PageLayout
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val LINE_COLOR = Color(0xFFFFF9C4) // amarelo bem claro: linhas do trecho
-private val WORD_COLOR = Color(0xFFFFB74D) // laranja: palavra falada
-
-// Tema escuro: a página é pintada num cinza escuro e o texto fica claro. Os grifos viram camadas
-// translúcidas (Multiply escureceria ainda mais um fundo que já é escuro).
 private val DARK_PAPER = Color(0xFF121212)
-private val LINE_COLOR_DARK = Color(0x40FFF176)
-private val WORD_COLOR_DARK = Color(0x99FFB74D)
+
+private fun resolveHighlightColors(
+    color: HighlightColor,
+    dark: Boolean,
+    mode: HighlightMode,
+): Pair<Color, Color> {
+    val (line, word, wordIntense) = when (color) {
+        HighlightColor.AMBER -> if (dark) {
+            Triple(Color(0x35FFF176), Color(0x55FFB74D), Color(0x66FFB74D))
+        } else {
+            Triple(Color(0x44FFF59D), Color(0x77FFA726), Color(0x77FFA726))
+        }
+        HighlightColor.BLUE -> if (dark) {
+            Triple(Color(0x3590CAF9), Color(0x5564B5F6), Color(0x6664B5F6))
+        } else {
+            Triple(Color(0x44E3F2FD), Color(0x6642A5F5), Color(0x6642A5F5))
+        }
+        HighlightColor.GREEN -> if (dark) {
+            Triple(Color(0x35A5D6A7), Color(0x5581C784), Color(0x6681C784))
+        } else {
+            Triple(Color(0x44E8F5E9), Color(0x6666BB6A), Color(0x6666BB6A))
+        }
+        HighlightColor.RED -> if (dark) {
+            Triple(Color(0x35EF9A9A), Color(0x55E57373), Color(0x66E57373))
+        } else {
+            Triple(Color(0x44FFEBEE), Color(0x66EF5350), Color(0x66EF5350))
+        }
+    }
+    val activeWord = if (mode == HighlightMode.WORD_ONLY) wordIntense else word
+    return Pair(line, activeWord)
+}
 
 /**
- * Inverte a imagem da página: branco vira 0x12 (fundo) e preto vira 0xE0 (letra), em vez de preto e branco
- * puros, que cansam a vista. Figuras e fotos do PDF também são invertidas.
+ * Inverte a imagem da página: branco vira 0x12 (fundo) e preto vira 0xE0 (letra).
  */
 private val DARK_PAGE_FILTER = ColorFilter.colorMatrix(
     ColorMatrix(
@@ -59,11 +85,6 @@ private val DARK_PAGE_FILTER = ColorFilter.colorMatrix(
     ),
 )
 
-/**
- * Desenha a página (papel branco na hora, imagem nítida quando chega) com pinça, arrasto,
- * toque duplo e deslize horizontal para virar de página. Na Fase 7 os grifos serão
- * desenhados aqui, com a mesma escala/deslocamento.
- */
 @Composable
 fun PageCanvas(
     page: Int,
@@ -72,6 +93,8 @@ fun PageCanvas(
     highlight: Highlight?,
     onSwipePage: (direction: Int) -> Unit,
     modifier: Modifier = Modifier,
+    highlightMode: HighlightMode = HighlightMode.CHUNK_AND_WORD,
+    highlightColor: HighlightColor = HighlightColor.AMBER,
     onTap: () -> Unit = {},
     onLongPress: ((Offset) -> Unit)? = null,
 ) {
@@ -83,7 +106,7 @@ fun PageCanvas(
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .background(MaterialTheme.colorScheme.surfaceContainer)
             .onSizeChanged { state.onViewportChanged(it) }
             .pointerInput(Unit) {
                 detectTapGestures(
@@ -124,7 +147,6 @@ fun PageCanvas(
                         }
                     } while (event.changes.any { it.pressed })
 
-                    // Deslize horizontal só vira a página quando não há como arrastar na horizontal.
                     val cannotPanSideways = state.contentWidthPx() <= state.viewport.width + 1f
                     if (!multiTouch && cannotPanSideways &&
                         abs(totalPan.x) > swipeThreshold && abs(totalPan.x) > 2f * abs(totalPan.y)
@@ -142,6 +164,7 @@ fun PageCanvas(
         val pw = state.pageSize.width * s
         val ph = state.pageSize.height * s
 
+        // Desenha a página (fundo branco ou escuro se invertido)
         drawRect(if (dark) DARK_PAPER else Color.White, topLeft = Offset(left, top), size = Size(pw, ph))
         rendered?.takeIf { it.page == page }?.let { r ->
             drawImage(
@@ -154,15 +177,33 @@ fun PageCanvas(
                 filterQuality = FilterQuality.High,
             )
         }
-        // Grifo da narração (Fase 7): mesma escala e deslocamento da página. Multiply: o texto continua escuro.
+
+        // Grifo da narração com cantos arredondados suaves
         highlight?.takeIf { it.page == page }?.let { h ->
-            val lineColor = if (dark) LINE_COLOR_DARK else LINE_COLOR
-            val wordColor = if (dark) WORD_COLOR_DARK else WORD_COLOR
+            val (lineColor, wordColor) = resolveHighlightColors(highlightColor, dark, highlightMode)
             val blend = if (dark) BlendMode.SrcOver else BlendMode.Multiply
-            for (l in h.lines) drawRect(lineColor, Offset(left + l.x0 * s, top + l.y0 * s), Size((l.x1 - l.x0) * s, (l.y1 - l.y0) * s), blendMode = blend)
+            val radius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+
+            if (highlightMode == HighlightMode.CHUNK_AND_WORD) {
+                for (l in h.lines) {
+                    drawRoundRect(
+                        color = lineColor,
+                        topLeft = Offset(left + l.x0 * s, top + l.y0 * s),
+                        size = Size((l.x1 - l.x0) * s, (l.y1 - l.y0) * s),
+                        cornerRadius = radius,
+                        blendMode = blend,
+                    )
+                }
+            }
             h.word?.let { w ->
-                val pad = 1.5f * s
-                drawRect(wordColor, Offset(left + w.x0 * s - pad, top + w.y0 * s - pad), Size((w.x1 - w.x0) * s + 2 * pad, (w.y1 - w.y0) * s + 2 * pad), blendMode = blend)
+                val pad = (if (highlightMode == HighlightMode.WORD_ONLY) 3f else 2f) * s
+                drawRoundRect(
+                    color = wordColor,
+                    topLeft = Offset(left + w.x0 * s - pad, top + w.y0 * s - pad),
+                    size = Size((w.x1 - w.x0) * s + 2 * pad, (w.y1 - w.y0) * s + 2 * pad),
+                    cornerRadius = radius,
+                    blendMode = blend,
+                )
             }
         }
     }
