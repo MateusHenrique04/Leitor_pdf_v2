@@ -217,6 +217,12 @@ HIGHLIGHT_COLORS = {
 CHUNK_HIGHLIGHT_OPACITY = 0.18
 WORD_HIGHLIGHT_OPACITY  = 0.45
 
+# Modos de grifo durante a leitura (TTS):
+# - "trecho_palavra": destaca o trecho (fundo suave) + palavra atual (forte)
+# - "palavra": destaca somente a palavra que está sendo dita
+READING_HIGHLIGHT_MODES = ("trecho_palavra", "palavra")
+DEFAULT_READING_HIGHLIGHT_MODE = "trecho_palavra"
+
 DEFAULT_HIGHLIGHT_COLOR = "#00E676"
 DEFAULT_HIGHLIGHT_LABEL = "🟢 Verde"
 assert DEFAULT_HIGHLIGHT_LABEL in HIGHLIGHT_COLORS

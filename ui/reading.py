@@ -347,7 +347,8 @@ class ReadingMixin:
         mantém o texto lido à vista (rolagem suave, sem balançar)."""
         chunk = list(self._ephemeral_highlights)
         words = list(self._word_highlights)
-        self.view.set_chunk_highlights(chunk)
+        only_word = getattr(self, "_pref_reading_hl_mode", "trecho_palavra") == "palavra"
+        self.view.set_chunk_highlights([] if only_word else chunk)
         self.view.set_word_highlights(words)
         if self._autoscroll_enabled and not self._follow_suppressed:
             target = words or chunk

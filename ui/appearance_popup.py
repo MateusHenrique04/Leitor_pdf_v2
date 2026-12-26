@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from config import HIGHLIGHT_COLORS, C
+from config import DEFAULT_READING_HIGHLIGHT_MODE, HIGHLIGHT_COLORS, C
 from ui.icons import icon
 from ui.widgets import show_popup_below
 
@@ -50,9 +50,12 @@ class AppearancePopup(QFrame):
     zoom_out = Signal()
     zoom_reset = Signal()
     color_changed = Signal(str)   # rótulo de HIGHLIGHT_COLORS
+    reading_highlight_mode_changed = Signal(str)   # "trecho_palavra" | "palavra"
 
     def __init__(self, page_theme: str, fit_mode: str, zoom: float,
-                 color_label: str, parent=None):
+                 color_label: str,
+                 reading_highlight_mode: str = DEFAULT_READING_HIGHLIGHT_MODE,
+                 parent=None):
         super().__init__(parent, Qt.WindowType.Popup)
         self.setObjectName("popupPanel")
         self.setFixedWidth(286)
@@ -149,11 +152,28 @@ class AppearancePopup(QFrame):
             self._color_btns[lb] = b
         lay.addLayout(crow)
 
+        hl_mode_frame, self._hl_mode_btns, _ = _segmented_row([
+            ("trecho_palavra", "Trecho + palavra"),
+            ("palavra", "Só palavra"),
+        ])
+        self._hl_mode_btns["trecho_palavra"].setToolTip(
+            "Destaca o trecho inteiro em tom suave e a palavra atual mais forte"
+        )
+        self._hl_mode_btns["palavra"].setToolTip(
+            "Destaca somente a palavra que está sendo dita"
+        )
+        for key, btn in self._hl_mode_btns.items():
+            btn.clicked.connect(
+                lambda _=False, k=key: self.reading_highlight_mode_changed.emit(k)
+            )
+        lay.addWidget(hl_mode_frame)
+
         # Estado inicial
         self.set_page_theme(page_theme)
         self.set_fit_mode(fit_mode)
         self.set_zoom_text(zoom)
         self.set_color_label(color_label)
+        self.set_reading_highlight_mode(reading_highlight_mode)
 
     # — API ——————————————————————————————————————————————
     def popup_below(self, anchor):
@@ -174,5 +194,10 @@ class AppearancePopup(QFrame):
 
     def set_color_label(self, label: str):
         btn = self._color_btns.get(label)
+        if btn is not None:
+            btn.setChecked(True)
+
+    def set_reading_highlight_mode(self, mode: str):
+        btn = self._hl_mode_btns.get(mode)
         if btn is not None:
             btn.setChecked(True)

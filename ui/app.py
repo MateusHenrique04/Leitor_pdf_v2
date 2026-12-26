@@ -54,6 +54,7 @@ from config import (
     DEFAULT_FIT_MODE,
     DEFAULT_HIGHLIGHT_LABEL,
     DEFAULT_PAGE_THEME,
+    DEFAULT_READING_HIGHLIGHT_MODE,
     DEFAULT_SPEED,
     DEFAULT_VOICE,
     DEFAULT_VOLUME,
@@ -61,6 +62,7 @@ from config import (
     GEOMETRY_FILE,
     HIGHLIGHT_COLORS,
     PAGE_THEMES,
+    READING_HIGHLIGHT_MODES,
     SPEEDS,
     SUPPORTED_FILE_FILTER,
     VOICES,
@@ -171,6 +173,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_reading_hl_label = p.get("reading_highlight_color_label") or "🔵 Ciano"
         if self._pref_reading_hl_label not in HIGHLIGHT_COLORS:
             self._pref_reading_hl_label = "🔵 Ciano"
+        hl_mode = p.get("reading_highlight_mode")
+        self._pref_reading_hl_mode = (
+            hl_mode if hl_mode in READING_HIGHLIGHT_MODES else DEFAULT_READING_HIGHLIGHT_MODE
+        )
         zoom = p.get(_ZOOM_PREF)
         self._pref_zoom = 1.0 if zoom is None else max(1.0, min(5.0, float(zoom)))
         autoscroll = p.get("autoscroll")
@@ -304,6 +310,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             self.view.fit_mode,
             self.view.zoom,
             self._pref_reading_hl_label,
+            self._pref_reading_hl_mode,
             self,
         )
 
@@ -348,6 +355,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         ap.zoom_out.connect(self.view.zoom_out)
         ap.zoom_reset.connect(self._zoom_reset)
         ap.color_changed.connect(self._on_reading_color_changed)
+        ap.reading_highlight_mode_changed.connect(self._on_reading_highlight_mode_changed)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
@@ -538,7 +546,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 {**r, "color": self._reading_highlight_color_hex}
                 for r in self._ephemeral_highlights
             ]
-            self.view.set_chunk_highlights(self._ephemeral_highlights)
+            if self._pref_reading_hl_mode != "palavra":
+                self.view.set_chunk_highlights(self._ephemeral_highlights)
         if self._word_highlights:
             self._word_highlights = [
                 {**r, "color": self._reading_highlight_color_hex}
@@ -546,11 +555,23 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             ]
             self.view.set_word_highlights(self._word_highlights)
 
+    def _on_reading_highlight_mode_changed(self, mode: str):
+        if mode not in READING_HIGHLIGHT_MODES:
+            mode = DEFAULT_READING_HIGHLIGHT_MODE
+        self._pref_reading_hl_mode = mode
+        prefs.set_value("reading_highlight_mode", mode)
+        self.appearance_popup.set_reading_highlight_mode(mode)
+        if mode == "palavra":
+            self.view.set_chunk_highlights([])
+        else:
+            self.view.set_chunk_highlights(list(self._ephemeral_highlights))
+
     def _show_appearance_popup(self):
         self.appearance_popup.set_page_theme(self.view.page_theme)
         self.appearance_popup.set_fit_mode(self.view.fit_mode)
         self.appearance_popup.set_zoom_text(self.view.zoom)
         self.appearance_popup.set_color_label(self._pref_reading_hl_label)
+        self.appearance_popup.set_reading_highlight_mode(self._pref_reading_hl_mode)
         self.appearance_popup.popup_below(self.topbar.appearance_button)
 
     def _show_highlights_panel(self):

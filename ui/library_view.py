@@ -703,12 +703,19 @@ class LibraryView(QWidget):
 
 
 def _reveal_in_folder(path: str):
+    target = os.path.abspath(path)
+    parent = str(Path(target).parent)
     try:
         if sys.platform == "win32":
-            subprocess.Popen(["explorer", f"/select,{os.path.normpath(path)}"])
+            if os.path.exists(target):
+                # String direta (shell=False): evita que list2cmdline coloque aspas
+                # antes de "/select,", o que faz o explorer abrir a pasta padrão.
+                subprocess.Popen(f'explorer /select,"{target}"')
+            elif os.path.isdir(parent):
+                QDesktopServices.openUrl(QUrl.fromLocalFile(parent))
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", "-R", path])
+            subprocess.Popen(["open", "-R", target])
         else:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(parent))
     except Exception:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+        QDesktopServices.openUrl(QUrl.fromLocalFile(parent))

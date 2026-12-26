@@ -21,6 +21,7 @@ _DEFAULTS = {
     "autoscroll": True,
     "highlight_color_label": None,  # None = usa DEFAULT_HIGHLIGHT_LABEL
     "reading_highlight_color_label": None,  # None = usa Ciano (TTS)
+    "reading_highlight_mode": None,         # "trecho_palavra" | "palavra"; None = usa DEFAULT_READING_HIGHLIGHT_MODE
     "translate_target_lang": "pt-BR",       # idioma padrão do tradutor
     "translate_privacy_ack": False,         # usuário confirmou envio de texto para tradução online
 }
