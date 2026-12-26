@@ -83,6 +83,8 @@ class TopBar(QFrame):
     restore_requested = Signal()
     offline_download_requested = Signal()
     offline_cancel_requested = Signal()
+    offline_delete_requested = Signal()
+    offline_manage_requested = Signal()
     vocab_export_requested = Signal()
 
     def __init__(self, parent=None):
@@ -94,6 +96,7 @@ class TopBar(QFrame):
         self._auto_collapse = True
         self._sleep_remaining_min = 0
         self._offline_active = False
+        self._offline_has_book = False
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(10, 4, 10, 4)
@@ -253,6 +256,13 @@ class TopBar(QFrame):
             menu.addAction("Baixar livro para offline (áudio)…").triggered.connect(
                 self.offline_download_requested
             )
+            if self._book_open and self._offline_has_book:
+                menu.addAction("Excluir áudio offline deste livro…").triggered.connect(
+                    self.offline_delete_requested
+                )
+        menu.addAction("Gerenciar livros offline…").triggered.connect(
+            self.offline_manage_requested
+        )
         menu.addAction("Exportar vocabulário (Anki)…").triggered.connect(
             self.vocab_export_requested
         )
@@ -333,6 +343,9 @@ class TopBar(QFrame):
 
     def set_offline_downloading(self, active: bool):
         self._offline_active = bool(active)
+
+    def set_offline_has_book(self, has_book: bool):
+        self._offline_has_book = bool(has_book)
 
     def set_sleep_remaining(self, minutes: int):
         self._sleep_remaining_min = max(0, int(minutes))

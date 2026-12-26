@@ -62,3 +62,70 @@ def test_tts_cache_prefers_offline_dir_over_lru_dir(tmp_path, monkeypatch):
 
     assert tts_cache.has_cached("hi", "v", 0) is True
     assert tts_cache.get("hi", "v", 0) == (b"offline-mp3", timings)
+
+
+def test_offline_manifest_delete_preserves_shared_chunks(tmp_path):
+    timings = [{"word": "ok", "start": 0.0, "end": 0.2}]
+
+    async def fake_synth(text, voice, speed_pct):
+        return f"audio:{text}".encode(), timings
+
+    offline.download_book_audio(
+        ["comum", "so-livro-a"],
+        "v",
+        0,
+        cache_dir=tmp_path,
+        synth_fn=fake_synth,
+        book_path="/livros/a.pdf",
+        book_name="a.pdf",
+    )
+    offline.download_book_audio(
+        ["comum", "so-livro-b"],
+        "v",
+        0,
+        cache_dir=tmp_path,
+        synth_fn=fake_synth,
+        book_path="/livros/b.pdf",
+        book_name="b.pdf",
+    )
+
+    assert offline.has_offline_book("/livros/a.pdf", cache_dir=tmp_path) is True
+    books = offline.list_offline_books(cache_dir=tmp_path)
+    assert {b["name"] for b in books} == {"a.pdf", "b.pdf"}
+
+    removed, freed = offline.delete_book_offline_audio("/livros/a.pdf", cache_dir=tmp_path)
+    assert removed == 1
+    assert freed > 0
+    assert offline.has_offline_book("/livros/a.pdf", cache_dir=tmp_path) is False
+    assert offline.has_offline_book("/livros/b.pdf", cache_dir=tmp_path) is True
+    assert tts_cache.has_cached("so-livro-a", "v", 0, cache_dir=tmp_path) is False
+    assert tts_cache.has_cached("comum", "v", 0, cache_dir=tmp_path) is True
+    assert tts_cache.has_cached("so-livro-b", "v", 0, cache_dir=tmp_path) is True
+
+
+def test_offline_orphan_stats_and_cleanup(tmp_path):
+    timings = [{"word": "ok", "start": 0.0, "end": 0.2}]
+    tts_cache.put("antigo-sem-indice", "v", 0, b"old", timings, cache_dir=tmp_path, max_bytes=0)
+
+    async def fake_synth(text, voice, speed_pct):
+        return f"audio:{text}".encode(), timings
+
+    offline.download_book_audio(
+        ["indexado"],
+        "v",
+        0,
+        cache_dir=tmp_path,
+        synth_fn=fake_synth,
+        book_path="/livros/x.pdf",
+        book_name="x.pdf",
+    )
+
+    count, size = offline.orphan_offline_stats(cache_dir=tmp_path)
+    assert count == 1
+    assert size > 0
+
+    removed, freed = offline.clear_orphan_offline_audio(cache_dir=tmp_path)
+    assert removed == 1
+    assert freed == size
+    assert tts_cache.has_cached("antigo-sem-indice", "v", 0, cache_dir=tmp_path) is False
+    assert tts_cache.has_cached("indexado", "v", 0, cache_dir=tmp_path) is True

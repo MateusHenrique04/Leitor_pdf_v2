@@ -67,9 +67,15 @@ from config import (
     SUPPORTED_FILE_FILTER,
     VOICES,
 )
+from core import tts_cache
 from core.duration import BookTimeline
 from core.generation import GenerationGuard
-from core.offline_audio import collect_book_chunks, download_book_audio
+from core.offline_audio import (
+    collect_book_chunks,
+    delete_book_offline_audio,
+    download_book_audio,
+    has_offline_book,
+)
 from core.pdf_renderer import PDFOpenError, PDFRenderer
 from core.player import Player
 from ui.appearance_popup import AppearancePopup
@@ -79,6 +85,7 @@ from ui.focus_dialog import FocusMixin
 from ui.highlights_mixin import HighlightsMixin
 from ui.highlights_popup import HighlightsPopup
 from ui.library_view import LibraryView, entries_from_library
+from ui.offline_dialog import OfflineBooksDialog, format_size_mb
 from ui.page_view import PageView
 from ui.reading import ReadingMixin
 from ui.search import SearchBar, SearchMixin
@@ -261,6 +268,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._volume_save.timeout.connect(
             lambda: prefs.set_value("volume", self.player.volume))
 
+        # Limpeza automática do cache TTS temporário (> 30 dias / > 150 MB).
+        threading.Thread(
+            target=tts_cache.prune_expired,
+            name="tts-cache-prune",
+            daemon=True,
+        ).start()
+
     # ──────────────────────────────────────────────────────────────
     # BUILD
     # ──────────────────────────────────────────────────────────────
@@ -397,6 +411,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         tb.restore_requested.connect(self._restore_backup)
         tb.offline_download_requested.connect(self._download_book_offline)
         tb.offline_cancel_requested.connect(self._cancel_offline_download)
+        tb.offline_delete_requested.connect(self._delete_book_offline)
+        tb.offline_manage_requested.connect(self._manage_offline_books)
         tb.vocab_export_requested.connect(self._export_vocabulary)
 
         # Sumário e grifos (popups)
@@ -795,6 +811,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
         voice = self._voice
         speed = self._speed
+        book_path = self.current_path
+        book_name = os.path.basename(book_path)
 
         def _worker():
             done, total, failed = download_book_audio(
@@ -803,6 +821,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 speed,
                 cancel_event=cancel_event,
                 on_progress=lambda d, t, f: self.sig_offline_progress.emit(d, t, f) if self._alive else None,
+                book_path=book_path,
+                book_name=book_name,
             )
             if self._alive:
                 self.sig_offline_done.emit(done, total, failed, cancel_event.is_set())
@@ -822,6 +842,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     def _on_offline_done(self, done: int, total: int, failed: int, cancelled: bool):
         self._offline_cancel = None
         self.topbar.set_offline_downloading(False)
+        self._sync_offline_indicator()
         if cancelled:
             self.transport.show_status(
                 f"Download offline cancelado ({done}/{total} salvos — pode retomar depois).", False)
@@ -831,6 +852,33 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         else:
             self.transport.show_status(
                 f"✓ Livro pronto para uso offline ({total} trecho(s) salvos).", False)
+
+    def _sync_offline_indicator(self):
+        has_book = bool(self.current_path) and has_offline_book(self.current_path)
+        self.topbar.set_offline_has_book(has_book)
+
+    def _delete_book_offline(self):
+        if not self.current_path or not has_offline_book(self.current_path):
+            self._sync_offline_indicator()
+            return
+        name = os.path.basename(self.current_path)
+        if not ask_yes_no(
+            self,
+            "Excluir áudio offline",
+            f'Excluir o áudio offline de "{name}"?\n\nO arquivo PDF e o progresso não serão apagados.',
+        ):
+            return
+        removed, freed = delete_book_offline_audio(self.current_path)
+        self._sync_offline_indicator()
+        self.transport.show_status(
+            f"Áudio offline removido ({removed} trecho(s) · {format_size_mb(freed)} liberados).",
+            False,
+        )
+
+    def _manage_offline_books(self):
+        dlg = OfflineBooksDialog(self, on_changed=self._sync_offline_indicator)
+        dlg.exec()
+        self._sync_offline_indicator()
 
     def _create_backup(self):
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
@@ -959,11 +1007,15 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _remove_book(self, path: str):
         name = os.path.basename(path)
+        has_off = has_offline_book(path)
+        extra = "\nO áudio offline baixado para este livro também será excluído." if has_off else ""
         if not ask_yes_no(self, "Remover livro",
-                          f'Remover "{name}" da biblioteca?\n\nO arquivo PDF não será apagado.'):
+                          f'Remover "{name}" da biblioteca?\n\nO arquivo PDF não será apagado.{extra}'):
             return
         if self.current_path == path:
             self._close_current_book()
+        if has_off:
+            delete_book_offline_audio(path)
         lib.remove(path)
         highlights.clear_book(path)
         self._refresh_lib()
@@ -990,6 +1042,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_title("Nenhum livro aberto")
         self.topbar.clear_page()
         self.topbar.set_book_open(False)
+        self.topbar.set_offline_has_book(False)
         self.topbar.set_finished(False)
         self.view.clear()
         self._refresh_highlight_list()
@@ -1080,6 +1133,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_title(name[:50] + "…" if len(name) > 50 else name)
         self.topbar.set_page_range(self.total_pages)
         self.topbar.set_book_open(True)
+        self._sync_offline_indicator()
         self._update_finished_btn()
 
         self._migrate_highlights()
