@@ -101,7 +101,13 @@ fun PageCanvas(
     val swipeCallback by rememberUpdatedState(onSwipePage)
     val tapCallback by rememberUpdatedState(onTap)
     val longPressCallback by rememberUpdatedState(onLongPress)
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val surface = MaterialTheme.colorScheme.surface
+    val dark = surface.luminance() < 0.5f
+    val paperColor = if (dark) {
+        if (surface == Color.Black) Color.Black else DARK_PAPER
+    } else {
+        surface
+    }
 
     Canvas(
         modifier = modifier
@@ -164,8 +170,8 @@ fun PageCanvas(
         val pw = state.pageSize.width * s
         val ph = state.pageSize.height * s
 
-        // Desenha a página (fundo branco ou escuro se invertido)
-        drawRect(if (dark) DARK_PAPER else Color.White, topLeft = Offset(left, top), size = Size(pw, ph))
+        // Desenha a página (fundo do papel suave ou escuro se invertido)
+        drawRect(paperColor, topLeft = Offset(left, top), size = Size(pw, ph))
         rendered?.takeIf { it.page == page }?.let { r ->
             drawImage(
                 image = r.image,
@@ -174,6 +180,7 @@ fun PageCanvas(
                 dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
                 dstSize = IntSize(pw.roundToInt(), ph.roundToInt()),
                 colorFilter = if (dark) DARK_PAGE_FILTER else null,
+                blendMode = if (dark) BlendMode.SrcOver else BlendMode.Multiply,
                 filterQuality = FilterQuality.High,
             )
         }

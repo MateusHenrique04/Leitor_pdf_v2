@@ -33,9 +33,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -133,6 +136,7 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     }
     val indexState by vm.indexState.collectAsStateWithLifecycle()
     val translationState by vm.translationState.collectAsStateWithLifecycle()
+    val toc by vm.toc.collectAsStateWithLifecycle()
     val pageState = rememberSaveable(saver = PageViewState.Saver) { PageViewState() }
 
     val shown = (uiState as? ReaderUiState.Ready)?.page
@@ -143,6 +147,8 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
     }
     var showJump by remember { mutableStateOf(false) }
     var showAudio by remember { mutableStateOf(false) }
+    var showToc by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var themeMenuOpen by remember { mutableStateOf(false) }
     val ready = uiState as? ReaderUiState.Ready
@@ -237,6 +243,9 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                         },
                         actions = {
                             if (ready != null) {
+                                IconButton(onClick = { showToc = true }) {
+                                    Icon(Icons.AutoMirrored.Filled.List, contentDescription = "Sumário / Capítulos")
+                                }
                                 IconButton(onClick = { showAudio = true }) {
                                     Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Configurar áudio")
                                 }
@@ -248,6 +257,10 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                                         Icon(Icons.Default.MoreVert, contentDescription = "Mais opções")
                                     }
                                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(
+                                            text = { Text("Sumário de Capítulos") },
+                                            onClick = { menuOpen = false; showToc = true },
+                                        )
                                         DropdownMenuItem(
                                             text = { Text(if (pageState.fitMode == FitMode.WIDTH) "Ajustar à página inteira" else "Ajustar à largura") },
                                             onClick = {
@@ -304,9 +317,10 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                             narration = narration,
                             narrationMine = vm.isMine(narration),
                             onToggleNarration = onToggleNarration,
-                            onNarrationPrev = vm::narrationPrevious,
-                            onNarrationNext = vm::narrationNext,
+                            onSentencePrev = vm::previousSentence,
+                            onSentenceNext = vm::nextSentence,
                             onSpeed = vm::setNarrationSpeed,
+                            onOpenSleepTimer = { showSleepTimer = true },
                             page = r.page,
                             total = r.totalPages,
                             onPrev = vm::prev,
@@ -319,6 +333,23 @@ fun ReaderScreen(bookId: String, onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    if (showToc && ready != null) {
+        TocDialog(
+            toc = toc,
+            currentPage = ready.page,
+            onDismiss = { showToc = false },
+            onSelectPage = { pageIdx -> vm.goTo(pageIdx) },
+        )
+    }
+
+    if (showSleepTimer) {
+        SleepTimerDialog(
+            currentTimerMinutes = narration.sleepTimerMinutes,
+            onDismiss = { showSleepTimer = false },
+            onSelectMinutes = { min -> vm.setSleepTimer(min) },
+        )
     }
 
     if (showAudio) {
@@ -375,9 +406,10 @@ private fun FloatingAudioPillPlayer(
     narration: NarrationState,
     narrationMine: Boolean,
     onToggleNarration: () -> Unit,
-    onNarrationPrev: () -> Unit,
-    onNarrationNext: () -> Unit,
+    onSentencePrev: () -> Unit,
+    onSentenceNext: () -> Unit,
     onSpeed: (Float) -> Unit,
+    onOpenSleepTimer: () -> Unit,
     page: Int,
     total: Int,
     onPrev: () -> Unit,
@@ -439,14 +471,39 @@ private fun FloatingAudioPillPlayer(
                     )
                 }
 
-                // Trecho Anterior
+                // Sleep Timer Button / Badge
+                IconButton(onClick = onOpenSleepTimer) {
+                    val remainingMs = narration.sleepTimerRemainingMs
+                    if (remainingMs != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = "⏱ " + formatRemainingTime(remainingMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.AccessTime,
+                            contentDescription = "Timer para dormir",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // Frase Anterior
                 IconButton(
-                    onClick = onNarrationPrev,
+                    onClick = onSentencePrev,
                     enabled = narrationEnabled && narrationMine,
                 ) {
                     Icon(
                         imageVector = Icons.Default.FastRewind,
-                        contentDescription = "Trecho anterior",
+                        contentDescription = "Frase anterior",
                     )
                 }
 
@@ -476,14 +533,14 @@ private fun FloatingAudioPillPlayer(
                     }
                 }
 
-                // Próximo Trecho
+                // Próxima Frase
                 IconButton(
-                    onClick = onNarrationNext,
+                    onClick = onSentenceNext,
                     enabled = narrationEnabled && narrationMine,
                 ) {
                     Icon(
                         imageVector = Icons.Default.FastForward,
-                        contentDescription = "Próximo trecho",
+                        contentDescription = "Próxima frase",
                     )
                 }
 
@@ -533,6 +590,112 @@ private fun FloatingAudioPillPlayer(
             )
         }
     }
+}
+
+@Composable
+private fun TocDialog(
+    toc: List<com.lector.app.domain.TocItem>,
+    currentPage: Int,
+    onDismiss: () -> Unit,
+    onSelectPage: (Int) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sumário / Capítulos", fontWeight = FontWeight.Bold) },
+        text = {
+            if (toc.isEmpty()) {
+                Text("Nenhum sumário ou capítulo encontrado neste livro.")
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    toc.forEach { item ->
+                        val isSelected = item.pageIndex == currentPage
+                        Surface(
+                            onClick = { onSelectPage(item.pageIndex); onDismiss() },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "pág. ${item.pageIndex + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Fechar") } },
+    )
+}
+
+@Composable
+private fun SleepTimerDialog(
+    currentTimerMinutes: Int,
+    onDismiss: () -> Unit,
+    onSelectMinutes: (Int) -> Unit,
+) {
+    val options = listOf(
+        0 to "Desligado",
+        15 to "15 minutos",
+        30 to "30 minutos",
+        45 to "45 minutos",
+        60 to "60 minutos",
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Timer para Dormir", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { (min, label) ->
+                    Surface(
+                        onClick = { onSelectMinutes(min); onDismiss() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (currentTimerMinutes == min) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (currentTimerMinutes == min) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+private fun formatRemainingTime(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0)
+    val min = totalSec / 60
+    val sec = totalSec % 60
+    return String.format(java.util.Locale.US, "%02d:%02d", min, sec)
 }
 
 /** Faixa fina no topo: progresso ao preparar o livro (1ª vez) ou erro com "Tentar de novo". */
@@ -586,7 +749,7 @@ private fun indexInfo(state: IndexState, page: Int, narration: NarrationState, m
             val here = state.index.chunksStartingOn(page).size
             "Narração: ${state.index.chunks.size} trechos | começam nesta página: $here"
         }
-        IndexState.NoText -> "Narração: este PDF não tem texto (escaneado?)"
+        IndexState.NoText -> "Narração: este livro não tem texto (escaneado?)"
         is IndexState.Building -> "Narração: preparando o livro…"
         is IndexState.Failed -> "Narração: indisponível"
         IndexState.Idle -> ""

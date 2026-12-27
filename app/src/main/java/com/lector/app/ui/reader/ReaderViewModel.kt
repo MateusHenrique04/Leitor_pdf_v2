@@ -18,6 +18,7 @@ import com.lector.app.data.HighlightMode
 import com.lector.app.data.LectorDatabase
 import com.lector.app.data.LectorPrefs
 import com.lector.app.data.BookIndexStore
+import com.lector.app.domain.TocItem
 import com.lector.app.domain.BookIndex
 import com.lector.app.domain.BookIndexer
 import com.lector.app.domain.ChunkPlanner
@@ -144,7 +145,7 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
             throw e
         } catch (e: Exception) {
             _state.value = ReaderUiState.Error(
-                "Não consegui abrir este PDF. Se você moveu ou apagou o arquivo, remova-o da biblioteca e adicione de novo."
+                "Não consegui abrir este livro. Se você moveu ou apagou o arquivo, remova-o da biblioteca e adicione de novo."
             )
             return
         }
@@ -154,12 +155,25 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
         total = renderer.pageCount
         repo.touch(bookId)
         showPage(PageNavigator.clamp(book.lastPage, total), save = false)
+        loadToc()
         startIndexing()
         startNarrationWatcher()
         startSyncCheck(book)
         viewModelScope.launch { // velocidade guardada (só se não há narração em andamento)
             val saved = prefs.speed.first()
             if (narrationEngine.state.value.status == NarrationStatus.IDLE) narrationEngine.setSpeed(saved)
+        }
+    }
+
+    private val _toc = MutableStateFlow<List<TocItem>>(emptyList())
+    val toc: StateFlow<List<TocItem>> = _toc.asStateFlow()
+
+    private fun loadToc() {
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val eng = getEngine()
+                _toc.value = eng.getOutline()
+            }
         }
     }
 
@@ -325,6 +339,12 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
         }
     }
 
+    fun nextSentence() = narrationEngine.nextSentence()
+
+    fun previousSentence() = narrationEngine.previousSentence()
+
+    fun setSleepTimer(minutes: Int) = narrationEngine.setSleepTimer(minutes)
+
     // --- Fase 7: grifo da palavra falada + a página acompanha a narração. ---
     private val _highlight = MutableStateFlow<Highlight?>(null)
     val highlight: StateFlow<Highlight?> = _highlight.asStateFlow()
@@ -456,7 +476,7 @@ class ReaderViewModel(app: Application, private val bookId: String) : AndroidVie
                 emptyList()
             }
             if (words.isEmpty()) {
-                _translationState.value = TranslationUiState.Error("Nenhum texto encontrado nesta área do PDF.")
+                _translationState.value = TranslationUiState.Error("Nenhum texto encontrado nesta área do livro.")
                 return@launch
             }
 
