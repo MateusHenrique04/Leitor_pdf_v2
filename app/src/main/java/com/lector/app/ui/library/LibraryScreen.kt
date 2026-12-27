@@ -113,7 +113,7 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
     var showSearchField by remember { mutableStateOf(false) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        viewModel.onPdfPicked(uri)
+        viewModel.onBookPicked(uri)
     }
 
     LaunchedEffect(Unit) {
@@ -168,9 +168,9 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = { if (!isAdding) picker.launch(arrayOf("application/pdf")) },
+                onClick = { if (!isAdding) picker.launch(SUPPORTED_BOOK_MIME_TYPES) },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Adicionar PDF") },
+                text = { Text("Adicionar Livro") },
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             )
@@ -263,7 +263,7 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
             // Conteúdo Principal (Grade ou Lista / Empty State)
             Box(Modifier.fillMaxSize()) {
                 if (books.isEmpty()) {
-                    EmptyLibraryState(onAddPdf = { picker.launch(arrayOf("application/pdf")) })
+                    EmptyLibraryState(onAddBook = { picker.launch(SUPPORTED_BOOK_MIME_TYPES) })
                 } else if (filteredBooks.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
@@ -326,7 +326,7 @@ fun LibraryScreen(onOpenBook: (BookEntity) -> Unit, viewModel: LibraryViewModel 
         AlertDialog(
             onDismissRequest = { bookToDelete = null },
             title = { Text("Remover da biblioteca?") },
-            text = { Text("\"${book.title}\" sai da biblioteca. O arquivo PDF não é apagado do aparelho.") },
+            text = { Text("\"${book.title}\" sai da biblioteca. O arquivo original não é apagado do aparelho.") },
             confirmButton = {
                 TextButton(onClick = { viewModel.remove(book); bookToDelete = null }) {
                     Text("Remover", color = MaterialTheme.colorScheme.error)
@@ -710,9 +710,21 @@ private fun BookCoverImage(coverFile: File, title: String) {
     }
 }
 
+private val SUPPORTED_BOOK_MIME_TYPES = arrayOf(
+    "application/pdf",
+    "application/epub+zip",
+    "application/x-mobipocket-ebook",
+    "application/vnd.amazon.mobi8-ebook",
+    "text/plain",
+    "application/x-fictionbook+xml",
+    "application/x-cbz",
+    "application/x-cbr",
+    "*/*",
+)
+
 /** Layout de Biblioteca Vazia (Hero Empty State). */
 @Composable
-private fun EmptyLibraryState(onAddPdf: () -> Unit) {
+private fun EmptyLibraryState(onAddBook: () -> Unit) {
     Box(
         Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
@@ -744,20 +756,20 @@ private fun EmptyLibraryState(onAddPdf: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "Adicione seus arquivos PDF para ler e ouvir com narração síncrona.",
+                text = "Adicione seus livros (PDF, EPUB, MOBI, TXT, etc.) para ler e ouvir com narração síncrona.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(24.dp))
             Button(
-                onClick = onAddPdf,
+                onClick = onAddBook,
                 shape = RoundedCornerShape(20.dp),
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("Adicionar 1º PDF", fontSize = 16.sp)
+                Text("Adicionar 1º Livro", fontSize = 16.sp)
             }
         }
     }

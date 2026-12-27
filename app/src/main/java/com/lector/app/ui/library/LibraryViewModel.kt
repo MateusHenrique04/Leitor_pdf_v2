@@ -97,6 +97,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun onBookPicked(uri: Uri?) = onPdfPicked(uri)
+
     fun onPdfPicked(uri: Uri?) {
         if (uri == null) return
         viewModelScope.launch {

@@ -2,7 +2,6 @@ package com.lector.app.data
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.lector.app.domain.BookTitle
@@ -34,19 +33,33 @@ class BookRepository(
     suspend fun addFromUri(uri: Uri): AddBookResult = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         try {
-            // 1) Permissão persistente: sem isso o URI deixa de funcionar quando o app fecha.
-            resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // 1) Permissão persistente: tenta adquirir se a fonte permitir (alguns apps de terceiros enviam URIs temporários via ACTION_VIEW).
+            try {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                // Permissão temporária mantida para esta sessão de leitura
+            }
 
             val existing = dao.getByUri(uri.toString())
             if (existing != null) return@withContext AddBookResult.AlreadyExists(existing)
 
-            // 2) Valida que é um PDF legível e conta as páginas.
-            val pages = resolver.openFileDescriptor(uri, "r")?.use { pfd ->
-                PdfRenderer(pfd).use { it.pageCount }
+            // 2) Valida o arquivo do livro e obtém a contagem de páginas (para PDF e EPUB via PdfPageRenderer).
+            var pages: Int? = null
+            try {
+                pages = com.lector.app.pdf.PdfPageRenderer.open(context, uri).use { it.pageCount }
+            } catch (_: Exception) {
+                // Para outros formatos, valida a leitura do fluxo de dados
+                val isAccessible = resolver.openInputStream(uri)?.use { stream ->
+                    stream.read() != -1
+                } ?: false
+                if (isAccessible) {
+                    pages = 1
+                }
             }
+
             if (pages == null || pages <= 0) {
                 releaseQuietly(uri)
-                return@withContext AddBookResult.Failed("Não consegui ler as páginas deste PDF.")
+                return@withContext AddBookResult.Failed("Não consegui ler as páginas deste livro.")
             }
 
             // 3) Título a partir do nome do arquivo.
@@ -68,10 +81,10 @@ class BookRepository(
             throw e
         } catch (e: SecurityException) {
             releaseQuietly(uri)
-            AddBookResult.Failed("Sem permissão para abrir este arquivo (PDF protegido por senha?).")
+            AddBookResult.Failed("Sem permissão para abrir este arquivo (livro protegido por senha?).")
         } catch (e: Exception) {
             releaseQuietly(uri)
-            AddBookResult.Failed("Não consegui abrir este arquivo como PDF.")
+            AddBookResult.Failed("Não consegui abrir este arquivo como livro.")
         }
     }
 
