@@ -73,6 +73,7 @@ fun AudioSheet(bookId: String, onDismiss: () -> Unit, onTextDiagnostic: () -> Un
     val vm: DownloadsViewModel = viewModel(key = "audio-$bookId", factory = DownloadsViewModel.Factory(app, bookId))
     val ui by vm.ui.collectAsStateWithLifecycle()
     var confirmDelete by remember { mutableStateOf(false) }
+    var confirmClearAll by remember { mutableStateOf(false) }
     val voiceBytes = ui.voiceBytes[ui.voice]
 
     val scope = rememberCoroutineScope()
@@ -117,13 +118,15 @@ fun AudioSheet(bookId: String, onDismiss: () -> Unit, onTextDiagnostic: () -> Un
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Voices.ALL.forEach { v ->
-                    VoiceCardOption(
-                        selected = ui.voice == v.id,
-                        onClick = { vm.selectVoice(v.id) },
-                        title = v.label,
-                        detail = ui.voiceBytes[v.id]?.let { "Áudio baixado: ${Formatters.bytes(it)}" },
-                    )
-                }
+                VoiceCardOption(
+                    selected = ui.voice == v.id,
+                    onClick = { vm.selectVoice(v.id) },
+                    onPreviewClick = { vm.playVoicePreview(v.id) },
+                    isPreviewing = ui.previewingVoice == v.id,
+                    title = v.label,
+                    detail = ui.voiceBytes[v.id]?.let { "Áudio baixado: ${Formatters.bytes(it)}" },
+                )
+            }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -282,17 +285,51 @@ fun AudioSheet(bookId: String, onDismiss: () -> Unit, onTextDiagnostic: () -> Un
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Áudio em disco: ${Formatters.bytes(voiceBytes)}",
+                        text = "Áudio deste livro em disco: ${Formatters.bytes(voiceBytes)}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = { confirmDelete = true },
                         shape = RoundedCornerShape(12.dp),
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.width(6.dp))
                         Text("Apagar", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+
+            // ---- Gerenciamento de Armazenamento Global ----
+            if (ui.totalStorageBytes > 0) {
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Espaço Total em Disco",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Todos os livros: ${Formatters.bytes(ui.totalStorageBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = { confirmClearAll = true },
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Limpar Tudo", color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -302,7 +339,7 @@ fun AudioSheet(bookId: String, onDismiss: () -> Unit, onTextDiagnostic: () -> Un
                 onClick = { onDismiss(); onTextDiagnostic() },
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
-                Text("Diagnóstico de Texto do PDF")
+                Text("Diagnóstico de Texto do Livro")
             }
         }
     }
@@ -311,7 +348,7 @@ fun AudioSheet(bookId: String, onDismiss: () -> Unit, onTextDiagnostic: () -> Un
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Apagar o áudio baixado?") },
-            text = { Text("O áudio baixado desta voz neste livro será removido. O PDF original e o progresso não serão afetados.") },
+            text = { Text("O áudio baixado desta voz neste livro será removido. O arquivo original e o progresso não serão afetados.") },
             confirmButton = {
                 TextButton(onClick = { vm.deleteAudio(); confirmDelete = false }) {
                     Text("Apagar", color = MaterialTheme.colorScheme.error)
@@ -320,12 +357,28 @@ fun AudioSheet(bookId: String, onDismiss: () -> Unit, onTextDiagnostic: () -> Un
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
         )
     }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Limpar todo o armazenamento de áudios?") },
+            text = { Text("Todos os arquivos de áudio baixados de todos os livros serão removidos do dispositivo.") },
+            confirmButton = {
+                TextButton(onClick = { vm.clearAllAudioCaches(); confirmClearAll = false }) {
+                    Text("Limpar Tudo", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearAll = false }) { Text("Cancelar") } },
+        )
+    }
 }
 
 @Composable
 private fun VoiceCardOption(
     selected: Boolean,
     onClick: () -> Unit,
+    onPreviewClick: (() -> Unit)? = null,
+    isPreviewing: Boolean = false,
     title: String,
     detail: String? = null,
 ) {
@@ -357,6 +410,22 @@ private fun VoiceCardOption(
                         style = MaterialTheme.typography.labelMedium,
                         color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+            if (onPreviewClick != null) {
+                OutlinedButton(
+                    onClick = onPreviewClick,
+                    enabled = !isPreviewing,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.padding(end = 6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Ouvir Prévia",
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isPreviewing) "Tocando…" else "Prévia", style = MaterialTheme.typography.labelMedium)
                 }
             }
             if (detail != null) {

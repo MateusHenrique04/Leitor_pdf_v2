@@ -42,6 +42,9 @@ data class DownloadsUiState(
     val job: DownloadJobEntity? = null,
     /** Espaço ocupado por voz (só as que têm áudio). */
     val voiceBytes: Map<String, Long> = emptyMap(),
+    /** Espaço ocupado total por todos os downloads de áudio de todos os livros. */
+    val totalStorageBytes: Long = 0L,
+    val previewingVoice: String? = null,
     val busy: Boolean = false,
     val message: String? = null,
 )
@@ -79,7 +82,8 @@ class DownloadsViewModel(app: Application, private val bookId: String) : Android
 
     private suspend fun refreshBytes() {
         val map = Voices.ALL.associate { it.id to dao.totalBytes(bookId, it.id) }.filterValues { it > 0 }
-        _ui.update { it.copy(voiceBytes = map) }
+        val totalAll = dao.totalStorageBytesAll()
+        _ui.update { it.copy(voiceBytes = map, totalStorageBytes = totalAll) }
     }
 
     // ---------------- escolhas ----------------
@@ -89,6 +93,14 @@ class DownloadsViewModel(app: Application, private val bookId: String) : Android
         viewModelScope.launch {
             prefs.setVoice(id)
             NarrationEngine.peek()?.setVoice(id)
+        }
+    }
+
+    /** Toca uma prévia da voz escolhida. */
+    fun playVoicePreview(id: String) {
+        _ui.update { it.copy(previewingVoice = id) }
+        NarrationEngine.get(getApplication()).playVoicePreview(id) {
+            _ui.update { state -> if (state.previewingVoice == id) state.copy(previewingVoice = null) else state }
         }
     }
 
@@ -145,6 +157,17 @@ class DownloadsViewModel(app: Application, private val bookId: String) : Android
     fun deleteAudio() = act {
         manager.deleteVoice(bookId, _ui.value.voice)
         refreshBytes()
+    }
+
+    /** Limpa todos os áudios baixados de todos os livros no armazenamento local. */
+    fun clearAllAudioCaches() = act {
+        val paths = dao.allDoneFilePaths()
+        paths.forEach { path ->
+            runCatching { java.io.File(path).delete() }
+        }
+        dao.deleteAllAudio()
+        refreshBytes()
+        _ui.update { it.copy(message = "Todos os caches de áudio foram limpos com sucesso.") }
     }
 
     private fun act(block: suspend () -> Unit) {

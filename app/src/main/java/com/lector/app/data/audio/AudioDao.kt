@@ -148,6 +148,18 @@ abstract class AudioDao {
     @Query("DELETE FROM download_jobs WHERE bookId = :bookId")
     abstract suspend fun deleteJobsOfBook(bookId: String)
 
+    @Query("SELECT COALESCE(SUM(fileBytes), 0) FROM audio_chunks WHERE status = 'DONE'")
+    abstract suspend fun totalStorageBytesAll(): Long
+
+    @Query("SELECT filePath FROM audio_chunks WHERE filePath IS NOT NULL")
+    abstract suspend fun allDoneFilePaths(): List<String>
+
+    @Query("DELETE FROM audio_chunks")
+    abstract suspend fun deleteAllChunks()
+
+    @Query("DELETE FROM download_jobs")
+    abstract suspend fun deleteAllJobs()
+
     // ---------------- operações compostas (transação) ----------------
 
     /** Cria o pedido e as linhas PENDING do intervalo; o que já estava pronto é mantido. */
@@ -178,5 +190,11 @@ abstract class AudioDao {
     open suspend fun deleteBookAudio(bookId: String) {
         deleteChunksOfBook(bookId)
         deleteJobsOfBook(bookId)
+    }
+
+    @Transaction
+    open suspend fun deleteAllAudio() {
+        deleteAllChunks()
+        deleteAllJobs()
     }
 }
