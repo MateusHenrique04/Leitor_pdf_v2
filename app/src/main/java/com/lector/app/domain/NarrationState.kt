@@ -16,4 +16,8 @@ data class NarrationState(
     /** O trecho atual toca de um arquivo baixado (sem internet) em vez de ter sido sintetizado agora. */
     val fromCache: Boolean = false,
     val error: String? = null,
+    /** Timer para dormir em minutos (0 = desligado). */
+    val sleepTimerMinutes: Int = 0,
+    /** Tempo restante para desligamento em milissegundos (null quando inativo). */
+    val sleepTimerRemainingMs: Long? = null,
 )

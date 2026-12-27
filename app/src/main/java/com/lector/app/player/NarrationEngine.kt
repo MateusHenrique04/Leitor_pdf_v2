@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.net.Uri
 import android.os.IBinder
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -117,6 +118,8 @@ class NarrationEngine private constructor(private val appContext: Context) {
     private var generation = 0
     private var pipeline: Job? = null
     private var ticker: Job? = null
+    private var sleepTimerJob: Job? = null
+    private var previewPlayer: ExoPlayer? = null
     private val currentChunk = MutableStateFlow(0)
     /** MP3 temporários da sessão (tts-live), apagados ao passar. Os do cache baixado NUNCA entram aqui. */
     private val liveFiles = HashMap<Int, File>()
@@ -192,6 +195,116 @@ class NarrationEngine private constructor(private val appContext: Context) {
         }
     }
 
+    /** Avança para a próxima frase da narração ou para o próximo trecho. */
+    fun nextSentence() {
+        val timings = _state.value.timings
+        val currentWord = _state.value.wordIndex
+        if (timings.isEmpty() || currentWord < 0) {
+            next()
+            return
+        }
+        var targetWord = -1
+        for (i in currentWord until timings.size - 1) {
+            val text = timings[i].word
+            if (text.endsWith(".") || text.endsWith("!") || text.endsWith("?") || text.endsWith("\n") || text.endsWith(";")) {
+                targetWord = i + 1
+                break
+            }
+        }
+        if (targetWord in timings.indices) {
+            val posMs = (timings[targetWord].startSeconds * 1000f).toLong()
+            player.seekTo(posMs)
+            _state.update { it.copy(wordIndex = targetWord) }
+        } else {
+            next()
+        }
+    }
+
+    /** Volta para a frase anterior da narração ou para o trecho anterior. */
+    fun previousSentence() {
+        val timings = _state.value.timings
+        val currentWord = _state.value.wordIndex
+        if (timings.isEmpty() || currentWord <= 0) {
+            previous()
+            return
+        }
+        var targetWord = 0
+        for (i in (currentWord - 2) downTo 0) {
+            val text = timings[i].word
+            if (text.endsWith(".") || text.endsWith("!") || text.endsWith("?") || text.endsWith("\n") || text.endsWith(";")) {
+                targetWord = i + 1
+                break
+            }
+        }
+        if (targetWord in timings.indices) {
+            val posMs = (timings[targetWord].startSeconds * 1000f).toLong()
+            player.seekTo(posMs)
+            _state.update { it.copy(wordIndex = targetWord) }
+        } else {
+            player.seekTo(0L)
+            _state.update { it.copy(wordIndex = 0) }
+        }
+    }
+
+    /** Configura o timer para desligamento automático em minutos (0 = desativado). */
+    fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _state.update { it.copy(sleepTimerMinutes = 0, sleepTimerRemainingMs = null) }
+            return
+        }
+        val totalMs = minutes * 60 * 1000L
+        val startRealtime = SystemClock.elapsedRealtime()
+        val targetRealtime = startRealtime + totalMs
+
+        _state.update { it.copy(sleepTimerMinutes = minutes, sleepTimerRemainingMs = totalMs) }
+
+        sleepTimerJob = scope.launch {
+            while (isActive) {
+                delay(1000L)
+                val remaining = targetRealtime - SystemClock.elapsedRealtime()
+                if (remaining <= 0) {
+                    _state.update { it.copy(sleepTimerMinutes = 0, sleepTimerRemainingMs = null) }
+                    pause()
+                    break
+                } else {
+                    _state.update { it.copy(sleepTimerRemainingMs = remaining) }
+                }
+            }
+        }
+    }
+
+    /** Toca uma amostra prévia da voz sem interromper a sessão de narração ativa. */
+    fun playVoicePreview(voiceId: String, text: String? = null, onComplete: (() -> Unit)? = null) {
+        scope.launch {
+            try {
+                val sampleText = text ?: com.lector.app.domain.Voices.byId(voiceId)?.sampleText ?: "Olá! Esta é uma demonstração de voz."
+                val res = withContext(Dispatchers.IO) { tts.synthesize(sampleText, voiceId, 0) }
+                val tempFile = File(dir, "preview-$voiceId.mp3").also { it.writeBytes(res.audioBytes) }
+
+                if (previewPlayer == null) {
+                    previewPlayer = ExoPlayer.Builder(appContext).build()
+                }
+                previewPlayer?.let { p ->
+                    p.stop()
+                    p.setMediaItem(MediaItem.fromUri(Uri.fromFile(tempFile)))
+                    p.prepare()
+                    p.playWhenReady = true
+                    p.addListener(object : Player.Listener {
+                        override fun onPlaybackStateChanged(state: Int) {
+                            if (state == Player.STATE_ENDED) {
+                                onComplete?.invoke()
+                                p.removeListener(this)
+                            }
+                        }
+                    })
+                }
+            } catch (_: Exception) {
+                onComplete?.invoke()
+            }
+        }
+    }
+
     /** Troca a voz da narração em andamento: recomeça do trecho atual com a voz nova (respeitando a pausa). */
     fun setVoice(voice: String) {
         val s = session ?: return
@@ -208,6 +321,11 @@ class NarrationEngine private constructor(private val appContext: Context) {
     }
 
     fun stop() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        previewPlayer?.stop()
+        previewPlayer?.release()
+        previewPlayer = null
         pipeline?.cancel()
         resetPlayback()
         _state.update { NarrationState(speed = it.speed) } // o serviço observa o IDLE e se encerra
