@@ -9,6 +9,7 @@ import com.lector.app.domain.PageSize
 import com.lector.app.domain.ParagraphGrouper
 import com.lector.app.domain.RawPage
 import com.lector.app.domain.TextLine
+import com.lector.app.domain.TocItem
 import com.lector.app.domain.WordAssembler
 import com.lector.app.domain.WordBox
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
@@ -35,18 +36,17 @@ data class ExtractedPage(
 )
 
 /**
- * Extrai texto e palavras com retângulos (PdfBox-Android). NÃO use na thread principal: os métodos
- * `suspend` já trocam para Dispatchers.IO; os métodos sem `suspend` bloqueiam.
- * Tudo passa por um lock (o PDDocument não é thread-safe). Mantém um cache pequeno de páginas.
+ * Extrai texto e palavras com retângulos (PdfBox-Android para PDF ou EpubDocument para EPUB).
  */
 class PdfEngine private constructor(
-    private val doc: PDDocument,
+    private val doc: PDDocument?,
+    private val epub: EpubDocument?,
     val openMs: Long,
 ) : Closeable {
     private val lock = Any()
     private var closed = false
 
-    val pageCount: Int = doc.numberOfPages
+    val pageCount: Int = epub?.pageCount ?: doc?.numberOfPages ?: 0
 
     private val cache = object : LinkedHashMap<Int, ExtractedPage>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ExtractedPage>?): Boolean =
@@ -67,17 +67,66 @@ class PdfEngine private constructor(
         runCatching { page(pageIndex) }
     }
 
+    /** Sumário/Marcadores de capítulos do livro. */
+    fun getOutline(): List<TocItem> {
+        if (epub != null) {
+            val pages = epub.data.pages
+            val result = mutableListOf<TocItem>()
+            pages.forEachIndexed { idx, pageData ->
+                val firstPara = pageData.paragraphs.firstOrNull()?.take(60)
+                if (!firstPara.isNullOrBlank() && (idx == 0 || idx % 5 == 0)) {
+                    result.add(TocItem(firstPara, idx))
+                }
+            }
+            return if (result.isNotEmpty()) result else listOf(TocItem("Início", 0))
+        }
+        if (doc != null) {
+            val d = doc
+            val result = mutableListOf<TocItem>()
+            runCatching {
+                val outline = d.documentCatalog?.documentOutline
+                if (outline != null) {
+                    var current = outline.firstChild
+                    while (current != null) {
+                        val title = current.title ?: ""
+                        var pageIdx = -1
+                        val destPage = current.findDestinationPage(d)
+                        if (destPage != null) {
+                            pageIdx = d.pages.indexOf(destPage)
+                        }
+                        if (title.isNotBlank() && pageIdx >= 0) {
+                            result.add(TocItem(title, pageIdx))
+                        }
+                        current = current.nextSibling
+                    }
+                }
+            }
+            if (result.isNotEmpty()) return result
+            val total = d.numberOfPages
+            val fallback = mutableListOf<TocItem>()
+            var p = 0
+            while (p < total) {
+                fallback.add(TocItem("Página ${p + 1}", p))
+                p += 10
+            }
+            return fallback
+        }
+        return emptyList()
+    }
+
     /** Versão bloqueante. [useCache] = false força extrair de novo (usado na medição de tempo). */
     fun extractPage(index: Int, useCache: Boolean = true): ExtractedPage = synchronized(lock) {
-        check(!closed) { "PDF fechado" }
+        check(!closed) { "Livro fechado" }
         require(index in 0 until pageCount) { "Página fora do intervalo: $index" }
         val hit = if (useCache) cache[index] else null
         hit ?: extract(index).also { cache[index] = it }
     }
 
     private fun extract(index: Int): ExtractedPage {
+        if (epub != null) return epub.extractPage(index)
+
         val t0 = System.nanoTime()
-        val page = doc.getPage(index)
+        val page = doc!!.getPage(index)
         val crop = page.cropBox
         val rotation = ((page.rotation % 360) + 360) % 360
         val size = PageGeometry.rotatedSize(crop.width, crop.height, rotation)
@@ -100,15 +149,10 @@ class PdfEngine private constructor(
             if (closed) return
             closed = true
             cache.clear()
-            runCatching { doc.close() }
+            runCatching { doc?.close() }
         }
     }
 
-    /**
-     * Coleta cada caractere com posição. writeString é chamado pelo PdfBox por palavra; guardamos os glifos e
-     * uma separação entre chamadas, e a montagem das palavras fica no [WordAssembler] (Kotlin puro, testado).
-     * Coordenadas "DirAdj": já ajustadas à rotação da página, origem no canto superior esquerdo.
-     */
     private class GlyphStripper : PDFTextStripper() {
         val glyphs = ArrayList<Glyph>()
 
@@ -128,24 +172,39 @@ class PdfEngine private constructor(
     }
 
     companion object {
-        /**
-         * false = ordem do fluxo do PDF (como o PyMuPDF do desktop). Em PDF de várias colunas isso costuma
-         * dar a ordem certa; ordenar por posição misturaria as colunas linha a linha.
-         */
         const val SORT_BY_POSITION = false
         const val MAX_CACHED_PAGES = 6
 
-        /** Abre o PDF. Bloqueante: chame fora da main thread. */
+        /** Abre o PDF ou EPUB. Bloqueante: chame fora da main thread. */
         fun open(context: Context, uri: Uri): PdfEngine {
             val t0 = System.nanoTime()
-            PDFBoxResourceLoader.init(context.applicationContext) // obrigatório antes de usar o PdfBox
-            val file = copyToCache(context, uri)
-            // load(File) lê sob demanda (não carrega o PDF inteiro na memória).
-            val doc = PDDocument.load(file)
-            return PdfEngine(doc, (System.nanoTime() - t0) / 1_000_000)
+            val isEpub = uri.toString().contains(".epub", ignoreCase = true) ||
+                    (context.contentResolver.getType(uri)?.contains("epub", ignoreCase = true) == true)
+            if (isEpub) {
+                return try {
+                    val epubDoc = EpubDocument.open(context, uri)
+                    val ms = (System.nanoTime() - t0) / 1_000_000
+                    PdfEngine(null, epubDoc, ms)
+                } catch (_: Exception) {
+                    openPdf(context, uri, t0)
+                }
+            }
+            return try {
+                openPdf(context, uri, t0)
+            } catch (_: Exception) {
+                val epubDoc = EpubDocument.open(context, uri)
+                val ms = (System.nanoTime() - t0) / 1_000_000
+                PdfEngine(null, epubDoc, ms)
+            }
         }
 
-        /** Apaga a cópia local do PDF (chame ao remover o livro da biblioteca). */
+        private fun openPdf(context: Context, uri: Uri, t0: Long): PdfEngine {
+            PDFBoxResourceLoader.init(context.applicationContext)
+            val file = copyToCache(context, uri)
+            val doc = PDDocument.load(file)
+            return PdfEngine(doc, null, (System.nanoTime() - t0) / 1_000_000)
+        }
+
         fun deleteCachedCopy(context: Context, uri: Uri) {
             runCatching { cacheFile(context, uri).delete() }
         }
@@ -157,7 +216,6 @@ class PdfEngine private constructor(
             return File(dir, "$hash.pdf")
         }
 
-        /** O SAF só dá um fluxo; o PdfBox precisa de acesso aleatório, então copiamos para o cache do app. */
         private fun copyToCache(context: Context, uri: Uri): File {
             val target = cacheFile(context, uri)
             val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L

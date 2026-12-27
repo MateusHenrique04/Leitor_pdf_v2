@@ -11,30 +11,33 @@ import java.io.Closeable
 import kotlin.math.roundToInt
 
 /**
- * Desenha páginas com o PdfRenderer nativo. O PdfRenderer só permite UMA página aberta por vez
- * e não é thread-safe, por isso tudo passa pelo mesmo lock.
+ * Desenha páginas com o PdfRenderer nativo (PDF) ou EpubDocument (EPUB).
+ * Suporta thread-safety através de um lock interno.
  */
 class PdfPageRenderer private constructor(
-    private val pfd: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
+    private val pfd: ParcelFileDescriptor?,
+    private val renderer: PdfRenderer?,
+    private val epub: EpubDocument?,
 ) : Closeable {
     private val lock = Any()
     private var closed = false
     private val sizes = HashMap<Int, PageSize>()
 
-    val pageCount: Int = renderer.pageCount
+    val pageCount: Int = epub?.pageCount ?: renderer?.pageCount ?: 0
 
     fun pageSize(index: Int): PageSize = synchronized(lock) {
-        check(!closed) { "PDF fechado" }
+        check(!closed) { "Livro fechado" }
+        if (epub != null) return epub.pageSize(index)
         sizes.getOrPut(index) {
-            renderer.openPage(index).use { PageSize(it.width.toFloat(), it.height.toFloat()) }
+            renderer!!.openPage(index).use { PageSize(it.width.toFloat(), it.height.toFloat()) }
         }
     }
 
-    /** [pixelsPerPoint]: pixels por ponto PDF. O bitmap sai com fundo branco. */
+    /** [pixelsPerPoint]: pixels por ponto. O bitmap sai com fundo branco. */
     fun render(index: Int, pixelsPerPoint: Float): Bitmap = synchronized(lock) {
-        check(!closed) { "PDF fechado" }
-        renderer.openPage(index).use { page ->
+        check(!closed) { "Livro fechado" }
+        if (epub != null) return epub.render(index, pixelsPerPoint)
+        renderer!!.openPage(index).use { page ->
             val w = (page.width * pixelsPerPoint).roundToInt().coerceAtLeast(1)
             val h = (page.height * pixelsPerPoint).roundToInt().coerceAtLeast(1)
             val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -48,17 +51,36 @@ class PdfPageRenderer private constructor(
         synchronized(lock) {
             if (closed) return
             closed = true
-            runCatching { renderer.close() }
-            runCatching { pfd.close() }
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
         }
     }
 
     companion object {
         fun open(context: Context, uri: Uri): PdfPageRenderer {
+            val isEpub = uri.toString().contains(".epub", ignoreCase = true) ||
+                    (context.contentResolver.getType(uri)?.contains("epub", ignoreCase = true) == true)
+            if (isEpub) {
+                return try {
+                    val epubDoc = EpubDocument.open(context, uri)
+                    PdfPageRenderer(null, null, epubDoc)
+                } catch (_: Exception) {
+                    openPdf(context, uri)
+                }
+            }
+            return try {
+                openPdf(context, uri)
+            } catch (_: Exception) {
+                val epubDoc = EpubDocument.open(context, uri)
+                PdfPageRenderer(null, null, epubDoc)
+            }
+        }
+
+        private fun openPdf(context: Context, uri: Uri): PdfPageRenderer {
             val pfd = context.contentResolver.openFileDescriptor(uri, "r")
                 ?: error("Não foi possível abrir o arquivo")
             try {
-                return PdfPageRenderer(pfd, PdfRenderer(pfd))
+                return PdfPageRenderer(pfd, PdfRenderer(pfd), null)
             } catch (e: Throwable) {
                 runCatching { pfd.close() }
                 throw e

@@ -5,6 +5,14 @@ import org.junit.Test
 
 class BookTitleTest {
     @Test fun removeExtensaoPdf() = assertEquals("Livro", BookTitle.fromFileName("Livro.pdf"))
+    @Test fun removeExtensoesLivrosOnline() {
+        assertEquals("Livro", BookTitle.fromFileName("Livro.epub"))
+        assertEquals("Livro", BookTitle.fromFileName("Livro.mobi"))
+        assertEquals("Livro", BookTitle.fromFileName("Livro.azw3"))
+        assertEquals("Livro", BookTitle.fromFileName("Livro.txt"))
+        assertEquals("Livro", BookTitle.fromFileName("Livro.fb2"))
+        assertEquals("Livro", BookTitle.fromFileName("Livro.cbz"))
+    }
     @Test fun extensaoEmMaiusculas() = assertEquals("Livro", BookTitle.fromFileName("Livro.PDF"))
     @Test fun sublinhadosViramEspaco() = assertEquals("Fundamentos da Matematica", BookTitle.fromFileName("Fundamentos_da_Matematica.pdf"))
     @Test fun colapsaEspacosEAparas() = assertEquals("A B", BookTitle.fromFileName("  A   B .pdf"))
