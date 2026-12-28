@@ -25,6 +25,27 @@ def test_extract_book_meta_uses_fallback_for_junk_title():
     assert meta["author"] == ""
 
 
+def test_extract_book_meta_rejects_corrupt_short_lowercase_and_wrapped_word_title():
+    doc = fitz.open()
+    doc.new_page()
+
+    doc.set_metadata({"title": "lish", "author": "(anonymous)"})
+    assert extract_book_meta(doc, fallback_title="Yevgeny Zamyatin — We") == {
+        "title": "Yevgeny Zamyatin — We",
+        "author": "",
+    }
+
+    doc.set_metadata({
+        "title": "(Microsoft Word - C\\363pia de pascal_pensamentos.doc)",
+        "author": "usuario",
+    })
+    assert extract_book_meta(doc, fallback_title="Blaise Pascal — Pensamentos") == {
+        "title": "Blaise Pascal — Pensamentos",
+        "author": "",
+    }
+    doc.close()
+
+
 def test_extract_book_meta_keeps_real_title_and_author():
     doc = fitz.open()
     doc.new_page()
@@ -85,3 +106,13 @@ def test_render_generated_cover_deterministic():
     assert img1.width() == int(COVER_W * _DPR)
     assert img1.height() == int(COVER_H * _DPR)
     assert img1 == img2
+
+
+def test_clean_book_title_strips_leading_number_and_underscores():
+    from ui.topbar import clean_book_title
+
+    assert clean_book_title("03_Descartes_Meditations.pdf") == "Descartes Meditations"
+    assert clean_book_title("Plato_Apology_Socrates.pdf") == "Plato Apology Socrates"
+    assert clean_book_title("01 - Dom Casmurro.pdf") == "Dom Casmurro"
+    assert clean_book_title("02. A República_ed2.pdf") == "A República"
+    assert clean_book_title("1984.pdf") == "1984"

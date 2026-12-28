@@ -31,15 +31,19 @@ from ui.icons import icon
 from ui.widgets import ElidedLabel
 
 _SUFFIX_RE = re.compile(r"([_\-\s]+(ed|v)\d+)+$", re.IGNORECASE)
+_LEADING_NUMBER_RE = re.compile(r"^\d+[\s.\-]+")
 
 
 def clean_book_title(filename: str) -> str:
-    """Remove extensão de livro (.pdf, .epub, etc.) e sufixos técnicos como _ed2 / _v2."""
+    """Remove extensão de livro, sufixos técnicos (_ed2/_v2), número inicial e troca _ por espaço."""
     from config import SUPPORTED_EXTENSIONS
     ext_re = "|".join(re.escape(e) for e in SUPPORTED_EXTENSIONS)
-    stem = re.sub(rf"({ext_re})$", "", filename, flags=re.IGNORECASE).strip()
-    stem = _SUFFIX_RE.sub("", stem).strip()
-    return stem or filename
+    raw_stem = re.sub(rf"({ext_re})$", "", filename, flags=re.IGNORECASE).strip()
+    stem = _SUFFIX_RE.sub("", raw_stem).strip()
+    stem = stem.replace("_", " ")
+    stem = _LEADING_NUMBER_RE.sub("", stem).strip()
+    stem = re.sub(r"\s+", " ", stem)
+    return stem or raw_stem or filename
 
 
 def _tool_button(ic: str, tip: str, checkable: bool = False) -> QPushButton:

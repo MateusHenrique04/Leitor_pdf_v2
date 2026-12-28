@@ -25,6 +25,10 @@ _JUNK_TITLES = frozenset({
     "untitled", "document", "microsoft word", "sem título", "sem titulo",
     "livro", "book", "pdf", "default", "cover", "capa",
 })
+_JUNK_AUTHORS = frozenset({
+    "unknown", "autor", "user", "admin", "administrator",
+    "anonymous", "(anonymous)", "usuario", "usuário", "none", "n/a",
+})
 _BAD_TITLE_PREFIXES = (
     "microsoft word -", "microsoft powerpoint -", "untitled", "scan", "img_",
 )
@@ -34,17 +38,23 @@ _BAD_TITLE_PREFIXES = (
 # Metadados
 # ──────────────────────────────────────────────────────────────────
 
-def _is_usable_title(title: str) -> bool:
+def _is_usable_title(title: str, fallback_title: str = "") -> bool:
     t = (title or "").strip()
     if len(t) < 2:
         return False
     low = t.casefold()
-    if low in _JUNK_TITLES:
+    low_clean = low.lstrip("([{\"' ").strip()
+    if low in _JUNK_TITLES or low_clean in _JUNK_TITLES:
         return False
-    if any(low.startswith(p) for p in _BAD_TITLE_PREFIXES):
+    if any(low.startswith(p) or low_clean.startswith(p) for p in _BAD_TITLE_PREFIXES):
         return False
     if re.fullmatch(r"[\d_\-\.\s]+", t):
         return False
+    # Palavra única curta totalmente em minúsculas (ex.: "lish", truncado de "English")
+    # sem relação com o nome do arquivo costuma ser metadado corrompido.
+    if fallback_title and " " not in t and t.islower() and len(t) <= 6:
+        if low not in fallback_title.casefold():
+            return False
     return True
 
 
@@ -54,10 +64,10 @@ def extract_book_meta(doc, fallback_title: str = "") -> dict[str, str]:
     meta_title = str(raw_meta.get("title") or "").strip()
     meta_author = str(raw_meta.get("author") or "").strip()
 
-    if meta_author.casefold() in {"unknown", "autor", "user", "admin", "administrator"}:
+    if meta_author.casefold() in _JUNK_AUTHORS:
         meta_author = ""
 
-    title = meta_title if _is_usable_title(meta_title) else (fallback_title or "").strip()
+    title = meta_title if _is_usable_title(meta_title, fallback_title) else (fallback_title or "").strip()
     return {
         "title": title,
         "author": meta_author,
