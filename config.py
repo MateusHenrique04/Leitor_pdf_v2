@@ -29,6 +29,8 @@ def _pick_base_dir() -> Path:
     """
     Escolhe onde guardar dados do usuário (biblioteca, histórico, grifos,
     preferências e sessão de sincronização):
+      - Se `LERCOMIGO_DATA_DIR` estiver definido: usa essa pasta (útil para
+        isolar dados de desenvolvimento ou perfis distintos).
       - Se `LERCOMIGO_PORTABLE=1` ou existir `.portable` ao lado do app:
         usa a própria pasta do executável/script (modo portátil).
       - Se já houver dados locais ao lado do script/exe (ex.: ambiente de
@@ -38,6 +40,15 @@ def _pick_base_dir() -> Path:
         Program Files): usa `%APPDATA%/LerComigo` (ou pasta legado `Lector`
         se ela já contiver dados).
     """
+    custom_dir = os.environ.get("LERCOMIGO_DATA_DIR", "").strip()
+    if custom_dir:
+        custom_path = Path(custom_dir).expanduser()
+        try:
+            custom_path.mkdir(parents=True, exist_ok=True)
+            return custom_path
+        except Exception as e:
+            log.warning("LERCOMIGO_DATA_DIR inválido (%s): %s", custom_path, e)
+
     portable = os.environ.get("LERCOMIGO_PORTABLE") == "1" or (_FROZEN_BASE / ".portable").exists()
     is_frozen = getattr(sys, "frozen", False)
 
@@ -89,6 +100,7 @@ HISTORY_FILE    = BASE / "history.json"
 HIGHLIGHTS_FILE = BASE / "highlights.json"
 PREFS_FILE      = BASE / "prefs.json"
 VOCABULARY_FILE = BASE / "vocabulary.json"
+BOOKMARKS_FILE  = BASE / "bookmarks.json"
 GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
 COVERS_DIR      = BASE / ".covers"      # capas em cache da tela de biblioteca

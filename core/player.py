@@ -33,14 +33,15 @@ class Player:
             pygame.mixer.music.set_volume(self._volume)
 
     def play(self, data: bytes):
-        """Carrega e toca bytes MP3 da memória. Áudio vazio/corrompido é
+        """Carrega e toca bytes MP3 ou WAV da memória. Áudio vazio/corrompido é
         ignorado com um log em vez de derrubar o loop de leitura."""
         if not data or not pygame.mixer.get_init():
             log.debug("Player.play ignorado (áudio vazio ou mixer não inicializado).")
             return
         self._offset_seconds = 0.0
+        fmt = "wav" if data[:4] == b"RIFF" else "mp3"
         try:
-            pygame.mixer.music.load(io.BytesIO(data), "mp3")
+            pygame.mixer.music.load(io.BytesIO(data), fmt)
             pygame.mixer.music.play()
         except Exception as e:
             log.error("Falha ao reproduzir áudio (dados corrompidos?): %s", e)

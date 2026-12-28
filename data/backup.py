@@ -16,7 +16,14 @@ import json
 import zipfile
 from pathlib import Path
 
-from config import HIGHLIGHTS_FILE, HISTORY_FILE, LIBRARY_FILE, PREFS_FILE, VOCABULARY_FILE
+from config import (
+    BOOKMARKS_FILE,
+    HIGHLIGHTS_FILE,
+    HISTORY_FILE,
+    LIBRARY_FILE,
+    PREFS_FILE,
+    VOCABULARY_FILE,
+)
 from data._jsonio import save_json
 
 BACKUP_FILES = {
@@ -25,6 +32,7 @@ BACKUP_FILES = {
     "history.json": HISTORY_FILE,
     "prefs.json": PREFS_FILE,
     "vocabulary.json": VOCABULARY_FILE,
+    "bookmarks.json": BOOKMARKS_FILE,
 }
 
 # Formato raiz esperado de cada arquivo e tamanho máximo descompactado
@@ -35,6 +43,7 @@ _EXPECTED_TYPES = {
     "history.json": list,
     "prefs.json": dict,
     "vocabulary.json": list,
+    "bookmarks.json": dict,
 }
 MAX_ENTRY_BYTES = 50 * 1024 * 1024
 

@@ -148,3 +148,16 @@ def all_shelves() -> list[str]:
             if isinstance(meta, dict) and str(meta.get("shelf") or "").strip()
         }
         return sorted(shelves, key=str.casefold)
+
+
+def set_custom_title(path: str, title: str) -> None:
+    """Define ou limpa (`""`) um título personalizado para exibição na biblioteca."""
+    clean = (title or "").strip()
+    with _lock:
+        d = _load()
+        if path in d:
+            if clean:
+                d[path]["custom_title"] = clean
+            else:
+                d[path].pop("custom_title", None)
+            _save(d)

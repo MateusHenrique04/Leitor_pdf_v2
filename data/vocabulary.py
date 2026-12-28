@@ -134,6 +134,12 @@ def remove_entry(entry_id: str) -> bool:
         return _save(filtered)
 
 
+def clear() -> bool:
+    """Remove todas as entradas do vocabulário."""
+    with _lock:
+        return _save([])
+
+
 def export_anki_csv(dest_path: str | Path, *, delimiter: str = "\t") -> int:
     """Exporta o vocabulário em formato importável pelo Anki.
     Colunas: Frente (`term`), Verso (`translation` + contexto), Tags (`source_lang`, `book`).

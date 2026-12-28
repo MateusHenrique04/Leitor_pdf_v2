@@ -17,6 +17,7 @@ import logging
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +76,7 @@ def save_json(path: Path, data: Any) -> bool:
             except Exception:
                 # fdopen já fecha o fd se teve sucesso em criá-lo
                 raise
-            tmp_path.replace(path)
+            _replace_with_retry(tmp_path, path)
             return True
         except Exception as e:
             log.error("Falha ao salvar %s: %s", path, e)
@@ -85,6 +86,20 @@ def save_json(path: Path, data: Any) -> bool:
                 except Exception:
                     pass
             return False
+
+
+def _replace_with_retry(src: Path, dst: Path, attempts: int = 6, base_delay: float = 0.01) -> None:
+    """No Windows, `os.replace` pode falhar transitoriamente com PermissionError
+    (WinError 5) quando antivírus/indexador ou handles recém-fechados seguram o
+    destino por alguns milissegundos. Tenta novamente com backoff curto."""
+    for i in range(attempts):
+        try:
+            src.replace(dst)
+            return
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(base_delay * (2 ** i))
 
 
 def _backup_corrupted(path: Path) -> None:
