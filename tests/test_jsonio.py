@@ -59,3 +59,21 @@ def test_load_corrupted_file_backs_up_and_returns_default(tmp_path):
     backup = path.with_suffix(path.suffix + ".corrupted")
     assert backup.exists()
     assert backup.read_text(encoding="utf-8") == "isto nao e json valido {{{"
+
+
+def test_save_json_retries_transient_permission_error(tmp_path, monkeypatch):
+    from pathlib import Path
+    path = tmp_path / "retry.json"
+    orig_replace = Path.replace
+    attempts = {"count": 0}
+
+    def flaky_replace(self, target):
+        if self.name.endswith(".tmp") and attempts["count"] < 2:
+            attempts["count"] += 1
+            raise PermissionError("WinError 5 simulated")
+        return orig_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", flaky_replace)
+    assert save_json(path, {"ok": True}) is True
+    assert attempts["count"] == 2
+    assert load_json(path, {}) == {"ok": True}

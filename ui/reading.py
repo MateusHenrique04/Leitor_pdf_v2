@@ -17,7 +17,7 @@ from config import WORD_HIGHLIGHT_OPACITY, C
 from core import dictionary as dic
 from core.duration import format_hms
 from core.text import build_chunks
-from core.tts import speak, speech_end
+from core.tts import speak, speak_local_fallback, speech_end
 
 log = logging.getLogger(__name__)
 
@@ -96,8 +96,20 @@ class ReadingMixin:
             return
         segundos = fraction * self._timeline.total_seconds
         page, fracao_na_pagina = self._timeline.locate(segundos)
+        target_page = max(0, min(page, self.total_pages - 1))
 
-        self.current_page = max(0, min(page, self.total_pages - 1))
+        if self.current_page - target_page >= 5:
+            from ui.widgets import ask_yes_no
+            if not ask_yes_no(
+                self,
+                "Voltar no livro",
+                f"Você está na página {self.current_page + 1}.\n"
+                f"Deseja voltar para a página {target_page + 1}?",
+            ):
+                self._refresh_timeline()
+                return
+
+        self.current_page = target_page
         chunks = self._get_current_chunks()
         indice = int(fracao_na_pagina * len(chunks)) if chunks else 0
         self.current_chunk_idx = max(0, min(indice, len(chunks) - 1)) if chunks else 0
@@ -323,6 +335,14 @@ class ReadingMixin:
                     return audio, timings
                 if not self._is_current_gen(gen):
                     return b"", []
+
+            # Último recurso offline: TTS local do sistema antes de pausar.
+            local_audio, local_timings = await asyncio.to_thread(
+                speak_local_fallback, text, self._speed
+            )
+            if local_audio:
+                self.sig_status.emit("🔊 Usando voz local offline.", False)
+                return local_audio, local_timings
 
             # Desistiu desta rodada: pausa e espera o play.
             self.player.pause()

@@ -10,19 +10,12 @@ disco (config.COVERS_DIR). Uma capa só é refeita se o arquivo mudar.
 """
 from __future__ import annotations
 
-import hashlib
 import os
 import subprocess
 import sys
 from pathlib import Path
 
-import pymupdf as fitz
 from PySide6.QtCore import (
-    QObject,
-    QPoint,
-    QRect,
-    QRectF,
-    QRunnable,
     QSize,
     Qt,
     QThreadPool,
@@ -30,14 +23,9 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
-    QColor,
     QDesktopServices,
-    QFont,
     QImage,
     QKeySequence,
-    QLinearGradient,
-    QPainter,
-    QPen,
     QPixmap,
     QShortcut,
 )
@@ -56,32 +44,47 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QStyle,
-    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
 
 from config import COVERS_DIR, C
-from core.covers import (
-    cover_cache_file as _core_cover_cache_file,
-)
-from core.covers import (
-    extract_book_meta,
-    looks_like_cover,
-    set_cover_meta,
-)
+from core.covers import set_cover_meta
 from ui.icons import icon
+from ui.library_cards import (
+    _DPR,
+    CELL_H,
+    CELL_W,
+    COVER_H,  # noqa: F401 — re-exportado para compatibilidade (tests/test_covers.py)
+    COVER_W,  # noqa: F401
+    PathRole,
+    ProgressRole,
+    SubRole,
+    TitleRole,
+    render_generated_cover,  # noqa: F401
+)
+from ui.library_cards import (
+    BookDelegate as _BookDelegate,
+)
+from ui.library_cards import (
+    CoverJob as _CoverJob,
+)
+from ui.library_cards import (
+    CoverSignals as _CoverSignals,
+)
+from ui.library_cards import (
+    SortButton as _SortButton,
+)
+from ui.library_cards import (
+    cover_cache_file as _cover_cache_file,
+)
+from ui.library_cards import (
+    save_cover_png as _save_cover_png,
+)
+from ui.library_cards import (
+    scale_cover_image as _scale_cover_image,
+)
 from ui.topbar import clean_book_title
-
-COVER_W, COVER_H = 150, 200
-CELL_W, CELL_H = 178, 300
-_DPR = 2.0                      # capas guardadas com o dobro da resolução (telas HiDPI)
-
-PathRole = Qt.ItemDataRole.UserRole + 1
-TitleRole = Qt.ItemDataRole.UserRole + 2
-SubRole = Qt.ItemDataRole.UserRole + 3
-ProgressRole = Qt.ItemDataRole.UserRole + 4
 
 SORTS = ("Recentes", "Título", "Progresso")
 FILTERS = ("Todos", "Lendo", "Lidos")
@@ -98,9 +101,10 @@ def entries_from_library(books: dict) -> list[dict]:
     for path, meta in books.items():
         if not os.path.exists(path):
             continue
+        custom = str(meta.get("custom_title") or "").strip()
         out.append({
             "path": path,
-            "title": clean_book_title(Path(path).stem),
+            "title": custom or clean_book_title(Path(path).stem),
             "last_page": int(meta.get("last_page", 0) or 0),
             "total_pages": int(meta.get("total_pages", 0) or 0),
             "finished": bool(meta.get("finished", False)),
@@ -118,397 +122,6 @@ def _progress(e: dict) -> float:
 
 
 # ──────────────────────────────────────────────────────────────────
-# Capas (detecção + arte procedural em thread de fundo)
-# ──────────────────────────────────────────────────────────────────
-
-_COVER_PALETTES = (
-    ("#1B2A4A", "#2C4268", "#D4A359", "#F4EFE6"),  # azul marinho / dourado
-    ("#1E3A2F", "#2E5445", "#C9B07A", "#F2EFE9"),  # verde floresta / creme
-    ("#4A1F2D", "#6E2E42", "#DFB384", "#F6EFE9"),  # vinho / areia
-    ("#2B3540", "#3F4E5E", "#E0A458", "#F1F3F5"),  # ardósia / âmbar
-    ("#5A2E1F", "#7E432D", "#E5C199", "#FAF2E8"),  # terracota / marfim
-    ("#1C3B47", "#2B5666", "#B7D1D8", "#F0F4F5"),  # petróleo / prata
-    ("#3A2442", "#55365F", "#E6B8A2", "#F5EFF7"),  # ameixa / pêssego
-    ("#2D2A28", "#45403C", "#C88A5B", "#F3EEEA"),  # carvão / cobre
-)
-
-
-def _cover_cache_file(path: str) -> Path:
-    return _core_cover_cache_file(path, COVERS_DIR)
-
-
-def _save_cover_png(cache: Path, img: QImage) -> None:
-    try:
-        COVERS_DIR.mkdir(parents=True, exist_ok=True)
-        img.save(str(cache), "PNG")
-    except Exception:
-        pass
-
-
-def _scale_cover_image(img: QImage) -> QImage:
-    """Ajusta uma capa externa/personalizada para o tamanho padrão (preservando proporção)."""
-    target_w = int(COVER_W * _DPR)
-    target_h = int(COVER_H * _DPR)
-    if img.width() == target_w and img.height() == target_h:
-        return img
-    return img.scaled(
-        target_w,
-        target_h,
-        Qt.AspectRatioMode.KeepAspectRatio,
-        Qt.TransformationMode.SmoothTransformation,
-    )
-
-
-def render_generated_cover(title: str, author: str = "") -> QImage:
-    """Desenha uma capa tipográfica minimalista com arte geométrica determinística."""
-    w = int(COVER_W * _DPR)
-    h = int(COVER_H * _DPR)
-    img = QImage(w, h, QImage.Format.Format_RGB888)
-    digest = hashlib.sha1((title or "Livro").encode("utf-8")).digest()
-    top_hex, bot_hex, accent_hex, text_hex = _COVER_PALETTES[digest[0] % len(_COVER_PALETTES)]
-    motif = digest[1] % 4
-
-    top_col = QColor(top_hex)
-    bot_col = QColor(bot_hex)
-    accent = QColor(accent_hex)
-    fg = QColor(text_hex)
-
-    p = QPainter(img)
-    try:
-        p.setRenderHints(
-            QPainter.RenderHint.Antialiasing
-            | QPainter.RenderHint.TextAntialiasing
-            | QPainter.RenderHint.SmoothPixmapTransform
-        )
-
-        # Fundo com gradiente diagonal
-        grad = QLinearGradient(0, 0, w, h)
-        grad.setColorAt(0.0, top_col)
-        grad.setColorAt(1.0, bot_col)
-        p.fillRect(0, 0, w, h, grad)
-
-        # Arte geométrica sutil ao fundo
-        soft_accent = QColor(accent)
-        soft_accent.setAlpha(36)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(soft_accent)
-        if motif == 0:
-            # Arcos concêntricos no canto inferior direito
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(soft_accent, 3.0))
-            for r in (90, 145, 200, 255):
-                p.drawEllipse(QPoint(w + 20, h + 10), r, r)
-        elif motif == 1:
-            # Círculo/lua minimalista deslocado
-            p.drawEllipse(QPoint(int(w * 0.78), int(h * 0.28)), 88, 88)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(soft_accent, 2.0))
-            p.drawEllipse(QPoint(int(w * 0.78), int(h * 0.28)), 108, 108)
-        elif motif == 2:
-            # Linhas diagonais finas
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(soft_accent, 2.0))
-            for offset in range(-h, w + h, 34):
-                p.drawLine(offset, 0, offset - 120, h)
-        else:
-            # Faixa geométrica + losango sutil
-            p.drawRect(0, int(h * 0.66), w, int(h * 0.34))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(soft_accent, 2.5))
-            cx, cy = w // 2, int(h * 0.25)
-            p.drawPolygon([
-                QPoint(cx, cy - 36),
-                QPoint(cx + 36, cy),
-                QPoint(cx, cy + 36),
-                QPoint(cx - 36, cy),
-            ])
-
-        # Lombada sutil à esquerda
-        spine = QLinearGradient(0, 0, 18, 0)
-        spine.setColorAt(0.0, QColor(0, 0, 0, 95))
-        spine.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.fillRect(0, 0, 18, h, spine)
-
-        # Moldura interna fina
-        frame_col = QColor(accent)
-        frame_col.setAlpha(115)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(frame_col, 1.5))
-        p.drawRect(QRectF(22, 22, w - 44, h - 44))
-
-        # Etiqueta superior
-        ef = QFont()
-        ef.setPixelSize(16)
-        ef.setBold(True)
-        ef.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 2.2)
-        p.setFont(ef)
-        p.setPen(accent)
-        p.drawText(
-            QRect(38, 42, w - 76, 26),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            "LIVRO",
-        )
-
-        # Linha divisória abaixo da etiqueta
-        p.setPen(QPen(frame_col, 1.5))
-        p.drawLine(38, 76, 98, 76)
-
-        # Título principal (tamanho adaptativo)
-        clean_title = (title or "Sem título").strip()
-        tlen = len(clean_title)
-        if tlen <= 20:
-            px = 34
-        elif tlen <= 42:
-            px = 28
-        else:
-            px = 23
-        tf = QFont()
-        tf.setPixelSize(px)
-        tf.setBold(True)
-        p.setFont(tf)
-        p.setPen(fg)
-        title_rect = QRect(38, 102, w - 76, 184)
-        p.drawText(
-            title_rect,
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
-            clean_title,
-        )
-
-        # Linha de acento inferior
-        p.setPen(QPen(accent, 3.0))
-        p.drawLine(38, h - 86, 86, h - 86)
-
-        # Autor (se disponível)
-        if author:
-            af = QFont()
-            af.setPixelSize(17)
-            p.setFont(af)
-            author_col = QColor(fg)
-            author_col.setAlpha(210)
-            p.setPen(author_col)
-            p.drawText(
-                QRect(38, h - 74, w - 76, 40),
-                int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap),
-                author.strip(),
-            )
-    finally:
-        p.end()
-    return img
-
-
-def _render_pdf_first_page(page) -> QImage:
-    rect = page.rect
-    zoom = min(COVER_H * _DPR / max(rect.height, 1),
-               COVER_W * _DPR / max(rect.width, 1))
-    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
-    return QImage(pix.samples, pix.width, pix.height, pix.stride,
-                  QImage.Format.Format_RGB888).copy()
-
-
-class _CoverSignals(QObject):
-    ready = Signal(str, QImage, int)     # caminho, capa (nula se falhou), nº de páginas
-
-
-class _CoverJob(QRunnable):
-    def __init__(self, path: str, signals: _CoverSignals, mode: str = "auto"):
-        super().__init__()
-        self._path = path
-        self._signals = signals
-        self._mode = mode
-
-    def run(self):
-        img, pages = QImage(), 0
-        fallback_title = clean_book_title(Path(self._path).stem)
-        try:
-            with fitz.open(self._path) as doc:
-                if doc.needs_pass or doc.page_count == 0:
-                    raise ValueError("PDF sem capa disponível")
-                pages = doc.page_count
-                cache = _cover_cache_file(self._path)
-
-                if self._mode == "auto":
-                    if cache.exists():
-                        img = QImage(str(cache))
-                    if img.isNull():
-                        page = doc[0]
-                        if looks_like_cover(page):
-                            img = _render_pdf_first_page(page)
-                            _save_cover_png(cache, img)
-                            set_cover_meta(
-                                self._path,
-                                mode="auto",
-                                source="first_page",
-                                covers_dir=COVERS_DIR,
-                            )
-                        else:
-                            meta = extract_book_meta(doc, fallback_title)
-                            img = render_generated_cover(meta["title"], meta["author"])
-                            _save_cover_png(cache, img)
-                            set_cover_meta(
-                                self._path,
-                                mode="auto",
-                                source="generated",
-                                covers_dir=COVERS_DIR,
-                            )
-
-                elif self._mode == "first_page":
-                    img = _render_pdf_first_page(doc[0])
-                    _save_cover_png(cache, img)
-                    set_cover_meta(
-                        self._path,
-                        mode="first_page",
-                        source="first_page",
-                        covers_dir=COVERS_DIR,
-                    )
-
-                elif self._mode == "generated":
-                    meta = extract_book_meta(doc, fallback_title)
-                    img = render_generated_cover(meta["title"], meta["author"])
-                    _save_cover_png(cache, img)
-                    set_cover_meta(
-                        self._path,
-                        mode="generated",
-                        source="generated",
-                        covers_dir=COVERS_DIR,
-                    )
-        except Exception:
-            img = QImage()
-        self._signals.ready.emit(self._path, img, pages)
-
-
-# ──────────────────────────────────────────────────────────────────
-# Delegate: desenha capa + barra de progresso + título + subtítulo
-# ──────────────────────────────────────────────────────────────────
-
-class _BookDelegate(QStyledItemDelegate):
-    def sizeHint(self, option, index):
-        return QSize(CELL_W, CELL_H)
-
-    def paint(self, p: QPainter, option, index):
-        p.save()
-        p.setRenderHints(QPainter.RenderHint.Antialiasing
-                         | QPainter.RenderHint.SmoothPixmapTransform)
-        cell = QRectF(option.rect).adjusted(3, 3, -3, -3)
-
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
-        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        if selected or hover:
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(C["select_bg"] if selected else C["panel_alt"]))
-            p.drawRoundedRect(cell, 8, 8)
-        if option.state & QStyle.StateFlag.State_HasFocus:
-            p.setPen(QPen(QColor(C["accent"]), 1.5))
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(cell.adjusted(0.75, 0.75, -0.75, -0.75), 8, 8)
-
-        x = option.rect.x() + (option.rect.width() - COVER_W) // 2
-        top = option.rect.y() + 12
-
-        # capa (alinhada à base da área reservada, centrada na horizontal)
-        pm = index.data(Qt.ItemDataRole.DecorationRole)
-        if isinstance(pm, QPixmap) and not pm.isNull():
-            lw, lh = pm.width() / _DPR, pm.height() / _DPR
-            s = min(COVER_W / lw, COVER_H / lh)
-            w, h = round(lw * s), round(lh * s)
-            cover = QRect(x + (COVER_W - w) // 2, top + COVER_H - h, w, h)
-            p.drawPixmap(cover, pm)
-        else:
-            cover = QRect(x, top, COVER_W, COVER_H)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(C["panel_alt3"]))
-            p.drawRoundedRect(cover, 4, 4)
-            p.setPen(QColor(C["text_dim"]))
-            p.drawText(cover, Qt.AlignmentFlag.AlignCenter, "PDF")
-        p.setPen(QPen(QColor(C["border_soft"]), 1))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(cover.adjusted(0, 0, -1, -1))
-
-        prog = float(index.data(ProgressRole) or 0.0)
-        sub_text = index.data(SubRole) or ""
-        if prog >= 0.999 and (sub_text == "Lido" or sub_text.endswith(" · Lido")):
-            badge = QRectF(cover.right() - 50, cover.top() + 6, 44, 18)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(0, 0, 0, 185))
-            p.drawRoundedRect(badge, 9, 9)
-            bf = option.font
-            bf.setPointSizeF(max(bf.pointSizeF() - 1.5, 7.0))
-            bf.setBold(True)
-            p.setFont(bf)
-            p.setPen(QColor(C["accent_text"]))
-            p.drawText(badge, Qt.AlignmentFlag.AlignCenter, "✓ Lido")
-            p.setFont(option.font)
-
-        # progresso
-        bar = QRectF(x, top + COVER_H + 8, COVER_W, 3)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(C["border_soft"]))
-        p.drawRoundedRect(bar, 1.5, 1.5)
-        if prog > 0:
-            p.setBrush(QColor(C["accent"]))
-            p.drawRoundedRect(QRectF(bar.x(), bar.y(), bar.width() * prog, bar.height()), 1.5, 1.5)
-
-        # título (até 2 linhas, o excedente é cortado)
-        title_rect = QRect(x, int(bar.bottom()) + 8, COVER_W, 34)
-        p.setPen(QColor(C["text"]))
-        p.setClipRect(title_rect)
-        p.drawText(title_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
-                                   | Qt.TextFlag.TextWordWrap),
-                   index.data(TitleRole) or "")
-        p.setClipping(False)
-
-        # subtítulo
-        font = option.font
-        font.setPointSizeF(max(font.pointSizeF() - 1.0, 7.0))
-        p.setFont(font)
-        p.setPen(QColor(C["text_dim"]))
-        p.drawText(QRect(x, title_rect.bottom() + 2, COVER_W, 16),
-                   int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-                   index.data(SubRole) or "")
-        p.restore()
-
-
-class _SortButton(QPushButton):
-    """Botão que abre um menu de opções exclusivas (mesmo visual dos menus do app)."""
-    chosen = Signal(str)
-
-    def __init__(self, label: str, options, current: str, parent=None):
-        super().__init__(parent)
-        self.setObjectName("menuButton")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setIcon(icon("chev_down", C["text_dim"]))
-        self.setIconSize(QSize(12, 12))
-        self._label, self._options, self._current = label, tuple(options), current
-        self.clicked.connect(self._popup)
-        self._sync_text()
-
-    def current(self) -> str:
-        return self._current
-
-    def set_options(self, options, fallback: str):
-        self._options = tuple(options)
-        if self._current not in self._options:
-            self._current = fallback
-        self._sync_text()
-
-    def _sync_text(self):
-        self.setText(f"{self._label}: {self._current}  ")
-
-    def _popup(self):
-        menu = QMenu(self)
-        for opt in self._options:
-            act = menu.addAction(opt)
-            act.setCheckable(True)
-            act.setChecked(opt == self._current)
-            act.setData(opt)
-        act = menu.exec(self.mapToGlobal(QPoint(0, self.height() + 2)))
-        if act is not None and act.data() != self._current:
-            self._current = act.data()
-            self._sync_text()
-            self.chosen.emit(self._current)
-
-
-# ──────────────────────────────────────────────────────────────────
 # Tela
 # ──────────────────────────────────────────────────────────────────
 
@@ -520,6 +133,7 @@ class LibraryView(QWidget):
     files_dropped = Signal(list)         # PDFs arrastados para a janela
     stats_requested = Signal()           # Estatísticas de leitura
     shelf_changed = Signal(str, str)     # (path, nome_estante) — "" remove da estante
+    title_changed = Signal(str, str)     # (path, titulo_custom) — "" volta ao padrão
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -592,13 +206,13 @@ class LibraryView(QWidget):
         self._search.setFixedWidth(240)
         self._search.textChanged.connect(lambda _t: self._rebuild())
 
-        add = QPushButton("  Abrir PDF…")
+        add = QPushButton("  Abrir livro…")
         add.setObjectName("ghost")
         add.setIcon(icon("folder", C["text_soft"]))
         add.setIconSize(QSize(15, 15))
         add.setCursor(Qt.CursorShape.PointingHandCursor)
         add.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        add.setToolTip("Abrir PDF  (Ctrl+O) — ou arraste arquivos para cá")
+        add.setToolTip("Abrir livro  (Ctrl+O) — PDF, EPUB, MOBI, XPS, FB2, CBZ — ou arraste para cá")
         add.clicked.connect(self.open_file_requested)
 
         tools = QHBoxLayout()
@@ -650,7 +264,7 @@ class LibraryView(QWidget):
         self._hero_cover.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._hero_cover.setStyleSheet(
             f"background: {C['panel_alt3']}; border-radius: 4px; color: {C['text_dim']};")
-        self._hero_cover.setText("PDF")
+        self._hero_cover.setText("LIVRO")
         hl.addWidget(self._hero_cover)
 
         hinfo = QVBoxLayout()
@@ -775,7 +389,8 @@ class LibraryView(QWidget):
         self._count.setText(f"{n} livro" + ("" if n == 1 else "s"))
         if not entries:
             self._empty.setText(
-                "Sua biblioteca está vazia.\nClique em “Abrir PDF…” ou arraste arquivos para cá."
+                "Sua biblioteca está vazia.\n"
+                "Clique em “Abrir livro…” ou arraste arquivos (PDF, EPUB, MOBI…) para cá."
                 if not self._entries else "Nenhum livro encontrado.")
         self._empty.setVisible(not entries)
         self._list.setVisible(bool(entries))
@@ -808,7 +423,13 @@ class LibraryView(QWidget):
         self._hero_title.setText(best["title"])
         prog = _progress(best)
         pct = int(round(prog * 100))
-        sub = self._subtitle(best)
+        total = best["total_pages"] or self._page_hint.get(best["path"], 0)
+        if total > 0:
+            page_info = f"Pág. {best['last_page'] + 1} de {total}"
+            shelf = best.get("shelf") or ""
+            sub = f"{shelf} · {page_info}" if shelf else page_info
+        else:
+            sub = self._subtitle(best)
         self._hero_sub.setText(f"{sub}  ·  {pct}%" if sub else f"{pct}%")
         self._hero_bar.setValue(int(prog * 1000))
         self._sync_hero_cover()
@@ -824,7 +445,7 @@ class LibraryView(QWidget):
             self._hero_cover.setPixmap(scaled)
         else:
             self._hero_cover.clear()
-            self._hero_cover.setText("PDF")
+            self._hero_cover.setText("LIVRO")
 
     # — capas ——————————————————————————————————————————————
     def _request_cover(self, path: str, pages_known: bool, mode: str = "auto"):
@@ -903,6 +524,7 @@ class LibraryView(QWidget):
 
         menu = QMenu(self)
         a_open = menu.addAction("Abrir")
+        a_rename = menu.addAction("Renomear título…")
         a_dir = menu.addAction("Mostrar na pasta")
 
         cover_menu = menu.addMenu("Capa")
@@ -928,6 +550,14 @@ class LibraryView(QWidget):
         act = menu.exec(self._list.viewport().mapToGlobal(pos))
         if act is a_open:
             self.book_selected.emit(path)
+        elif act is a_rename:
+            cur_title = entry["title"] if entry else ""
+            new_title, ok = QInputDialog.getText(
+                self, "Renomear título", "Título exibido (vazio restaura o padrão):",
+                text=cur_title,
+            )
+            if ok:
+                self.title_changed.emit(path, new_title.strip())
         elif act is a_dir:
             _reveal_in_folder(path)
         elif act is a_cover_custom:

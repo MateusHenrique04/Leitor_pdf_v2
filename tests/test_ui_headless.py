@@ -357,3 +357,93 @@ def test_continuous_show_page_does_not_emit_spurious_page_zero(qapp):
     assert emitted == []
     assert view._last_reported_page == 10
     view.close()
+
+
+def test_vocabulary_dialog_filter_remove_and_clear(qapp, tmp_path, monkeypatch):
+    from ui.vocabulary_dialog import VocabularyDialog
+
+    vocab_file = tmp_path / "vocabulary.json"
+    monkeypatch.setattr(config, "VOCABULARY_FILE", vocab_file)
+    vocab.reload()
+    try:
+        vocab.add_entry("ephemeral", "efêmero", source_lang="en", book="Livro A")
+        vocab.add_entry("serendipity", "serendipidade", source_lang="en", book="Livro B")
+
+        dlg = VocabularyDialog(None)
+        assert dlg._list.count() == 2
+
+        dlg._search.setText("serendip")
+        assert dlg._list.count() == 1
+
+        dlg._list.setCurrentRow(0)
+        dlg._remove_selected()
+        assert dlg._list.count() == 0
+
+        dlg._search.clear()
+        assert dlg._list.count() == 1
+        assert vocab.clear() is True
+        dlg._refresh()
+        assert dlg._list.count() == 0
+        dlg.close()
+    finally:
+        vocab.reload()
+
+
+def test_shortcuts_dialog_and_library_ux(qapp, tmp_path):
+    from ui.library_view import LibraryView, entries_from_library
+    from ui.shortcuts_dialog import ShortcutsDialog
+
+    sc_dlg = ShortcutsDialog(None)
+    assert sc_dlg.windowTitle() == "Atalhos de teclado"
+    sc_dlg.close()
+
+    fake_book = tmp_path / "9780134685991.pdf"
+    fake_book.write_bytes(b"%PDF-1.4\n")
+    entries = entries_from_library({
+        str(fake_book): {
+            "last_page": 2,
+            "total_pages": 10,
+            "finished": False,
+            "updated_at": 100,
+            "custom_title": "Effective Java",
+        }
+    })
+    assert len(entries) == 1
+    assert entries[0]["title"] == "Effective Java"
+
+    lib_view = LibraryView()
+    lib_view.set_books(entries)
+    assert "Pág. 3 de 10" in lib_view._hero_sub.text()
+    lib_view.close()
+
+
+def test_fit_mode_change_preserves_page_in_continuous_scroll(qapp):
+    from ui.page_view import PageView
+
+    class _FakeRenderer:
+        total = 20
+
+        def page_size(self, n):
+            return (600.0, 800.0)
+
+        def word_rects(self, n):
+            return []
+
+        def has_word_at(self, n, x, y):
+            return False
+
+    view = PageView()
+    view.resize(800, 600)
+    view.show()
+    view.set_scroll_mode("continuo")
+    view.show_page(_FakeRenderer(), 12)
+    qapp.processEvents()
+
+    emitted = []
+    view.visible_page_changed.connect(emitted.append)
+    view.set_fit_mode("pagina")
+    qapp.processEvents()
+
+    assert emitted == []
+    assert view._last_reported_page == 12
+    view.close()

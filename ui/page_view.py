@@ -21,7 +21,6 @@ import logging
 import math
 import threading
 from collections import OrderedDict
-from dataclasses import dataclass
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -39,7 +38,6 @@ from PySide6.QtGui import (
     QColor,
     QImage,
     QPainter,
-    QPainterPath,
     QPen,
     QPixmap,
     QTransform,
@@ -48,7 +46,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QGraphicsDropShadowEffect,
     QGraphicsPixmapItem,
-    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
 )
@@ -66,6 +63,18 @@ from config import (
     SCROLL_MODES,
     C,
 )
+from ui.page_render import (
+    HighlightItem as _HighlightItem,
+)
+from ui.page_render import (
+    PageSlot as _PageSlot,
+)
+from ui.page_render import (
+    paper_color as _paper_color,
+)
+from ui.page_render import (
+    tint_page_image as _tint_page_image,
+)
 
 log = logging.getLogger(__name__)
 
@@ -78,99 +87,6 @@ _CONT_CACHE_MAX = 16
 
 # Z dos itens da cena (de baixo para cima).
 _Z_PAPER, _Z_PAGE, _Z_SAVED, _Z_SEARCH, _Z_CHUNK, _Z_WORD, _Z_SELECTION = range(7)
-
-
-@dataclass
-class _PageSlot:
-    page: int
-    x: float
-    y: float
-    w: float
-    h: float
-    paper: QGraphicsRectItem
-    pix: QGraphicsPixmapItem
-    raw_img: QImage | None = None
-    pix_scale: float = 0.0
-
-
-# Tabela de luminância para o tema escuro: branco (255) → #1E1E1E (30),
-# preto (0) → #DCDCDC (220). Uma única chamada `translate` em C é instantânea.
-_DARK_LUT = bytes(
-    int(round(220 - (v / 255.0) * (220 - 30))) for v in range(256)
-)
-
-
-def _paper_color(theme: str) -> QColor:
-    if theme == "sepia":
-        return QColor(C["page_sepia_bg"])
-    if theme == "escuro":
-        return QColor(C["page_dark_bg"])
-    return QColor("#FFFFFF")
-
-
-def _tint_page_image(img: QImage, theme: str) -> QImage:
-    """Devolve uma cópia da imagem ajustada ao tema da página."""
-    if theme == "sepia":
-        out = img.convertToFormat(QImage.Format.Format_RGB32)
-        p = QPainter(out)
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
-        p.fillRect(out.rect(), QColor(C["page_sepia_bg"]))
-        p.end()
-        return out
-    if theme == "escuro":
-        rgb = img.convertToFormat(QImage.Format.Format_RGB888)
-        w, h, bpl = rgb.width(), rgb.height(), rgb.bytesPerLine()
-        raw = bytes(rgb.constBits())
-        if bpl == w * 3:
-            mapped = raw.translate(_DARK_LUT)
-            return QImage(mapped, w, h, w * 3, QImage.Format.Format_RGB888).copy()
-        out = QImage(w, h, QImage.Format.Format_RGB888)
-        for y in range(h):
-            row = raw[y * bpl:y * bpl + w * 3].translate(_DARK_LUT)
-            out_ptr = out.scanLine(y)
-            out_ptr[:w * 3] = row
-        return out
-    return img
-
-
-class _HighlightItem(QGraphicsRectItem):
-    """Retângulo de grifo com cantos arredondados.
-
-    Sobre página clara ou sépia usa modo Multiply (o texto preto continua
-    nítido como marca-texto real). Sobre página escura usa SourceOver com
-    opacidade suave, senão o Multiply sumiria no fundo escuro.
-    """
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._dark_page = False
-        self._underline = False
-        self._radius = 2.5
-
-    def paint(self, painter, option, widget=None):
-        rect = self.rect()
-        if rect.isEmpty():
-            return
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        mode = (QPainter.CompositionMode.CompositionMode_SourceOver
-                if self._dark_page else QPainter.CompositionMode.CompositionMode_Multiply)
-        painter.setCompositionMode(mode)
-        painter.setPen(Qt.PenStyle.NoPen)
-        brush = self.brush()
-        path = QPainterPath()
-        r = min(self._radius, rect.width() / 2.0, rect.height() / 2.0)
-        path.addRoundedRect(rect, r, r)
-        painter.fillPath(path, brush)
-        if self._underline:
-            bar_h = max(1.3, min(2.2, rect.height() * 0.14))
-            bar = QRectF(rect.left(), rect.bottom() - bar_h, rect.width(), bar_h)
-            c = QColor(brush.color())
-            c.setAlphaF(min(0.95, c.alphaF() * 2.1))
-            bar_path = QPainterPath()
-            bar_path.addRoundedRect(bar, bar_h / 2.0, bar_h / 2.0)
-            painter.fillPath(bar_path, QBrush(c))
-        painter.restore()
 
 
 class PageView(QGraphicsView):
@@ -573,12 +489,24 @@ class PageView(QGraphicsView):
         self.reset_view()
 
     def reset_view(self):
-        """Zoom 100% do ajuste atual, no topo da página."""
+        """Zoom 100% do ajuste atual, mantendo a página corrente no modo contínuo."""
         changed = self._zoom != 1.0
+        cur_page = (
+            self._last_reported_page
+            if self._is_continuous() and 0 <= self._last_reported_page < len(self._cont_pages)
+            else self._page
+        )
         self._zoom = 1.0
         self._token += 1
-        self._apply_scale()
-        self.scroll_to_top()
+        self._programmatic_scroll = True
+        try:
+            self._apply_scale()
+            if self._is_continuous() and 0 <= cur_page < len(self._cont_pages):
+                self._scroll_to_page(cur_page)
+            else:
+                self.scroll_to_top()
+        finally:
+            self._programmatic_scroll = False
         self._render_timer.start(120)
         if changed:
             self.zoom_changed.emit(1.0)

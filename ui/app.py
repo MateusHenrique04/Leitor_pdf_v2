@@ -43,12 +43,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-import data.backup as backup
+import data.bookmarks as bookmarks
 import data.highlights as highlights
 import data.history as hist
 import data.library as lib
 import data.prefs as prefs
-import data.vocabulary as vocab
 from config import (
     BASE,
     DEFAULT_FIT_MODE,
@@ -73,9 +72,7 @@ from core import tts_cache
 from core.duration import BookTimeline
 from core.generation import GenerationGuard
 from core.offline_audio import (
-    collect_book_chunks,
     delete_book_offline_audio,
-    download_book_audio,
     has_offline_book,
 )
 from core.pdf_renderer import PDFOpenError, PDFRenderer
@@ -87,13 +84,13 @@ from ui.focus_dialog import FocusMixin
 from ui.highlights_mixin import HighlightsMixin
 from ui.highlights_popup import HighlightsPopup
 from ui.library_view import LibraryView, entries_from_library
-from ui.offline_dialog import OfflineBooksDialog, format_size_mb
+from ui.offline_controller import OfflineController
 from ui.page_view import PageView
 from ui.reading import ReadingMixin
 from ui.search import SearchBar, SearchMixin
-from ui.stats_dialog import StatsDialog
 from ui.sync_mixin import SyncMixin
 from ui.toc_window import TocMixin, TocPopup
+from ui.tools_controller import ToolsController
 from ui.topbar import TopBar
 from ui.transport import TransportBar
 from ui.widgets import ask_yes_no
@@ -241,6 +238,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._translate_popup = None
 
         self.player.volume = self._pref_volume
+        self._offline = OfflineController(self)
+        self._tools = ToolsController(self)
         self._init_search()
         self._init_focus()
         self._sleep_end_time: float | None = None
@@ -359,8 +358,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_remote_progress.connect(self._on_remote_progress)
         self.sig_tts_unavailable.connect(self._on_tts_unavailable)
         self.sig_playback_ended.connect(self._on_playback_ended)
-        self.sig_offline_progress.connect(self._on_offline_progress)
-        self.sig_offline_done.connect(self._on_offline_done)
+        self.sig_offline_progress.connect(self._offline.on_progress)
+        self.sig_offline_done.connect(self._offline.on_done)
 
         # Biblioteca (tela em grade)
         self.library_view.book_selected.connect(self._on_library_pick)
@@ -368,8 +367,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.library_view.remove_requested.connect(self._remove_book)
         self.library_view.back_requested.connect(self._show_reader)
         self.library_view.files_dropped.connect(self._on_files_dropped)
-        self.library_view.stats_requested.connect(self._open_stats_dialog)
+        self.library_view.stats_requested.connect(self._tools.open_stats)
         self.library_view.shelf_changed.connect(self._on_shelf_changed)
+        self.library_view.title_changed.connect(self._on_title_changed)
         self.topbar.library_clicked.connect(self._show_library)
 
         # Topo
@@ -426,15 +426,19 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         tb.focus_clicked.connect(self._open_focus_dialog)
         tb.auto_collapse_toggled.connect(self._on_auto_collapse_toggled)
         tb.sync_login_clicked.connect(self._sync_login)
-        tb.stats_clicked.connect(self._open_stats_dialog)
+        tb.stats_clicked.connect(self._tools.open_stats)
         tb.sleep_timer_selected.connect(self._set_sleep_timer)
-        tb.backup_requested.connect(self._create_backup)
-        tb.restore_requested.connect(self._restore_backup)
-        tb.offline_download_requested.connect(self._download_book_offline)
-        tb.offline_cancel_requested.connect(self._cancel_offline_download)
-        tb.offline_delete_requested.connect(self._delete_book_offline)
-        tb.offline_manage_requested.connect(self._manage_offline_books)
-        tb.vocab_export_requested.connect(self._export_vocabulary)
+        tb.backup_requested.connect(self._tools.create_backup)
+        tb.restore_requested.connect(self._tools.restore_backup)
+        tb.offline_download_requested.connect(self._offline.download_book)
+        tb.offline_cancel_requested.connect(self._offline.cancel_download)
+        tb.offline_delete_requested.connect(self._offline.delete_book)
+        tb.offline_manage_requested.connect(self._offline.manage_books)
+        tb.vocab_manage_requested.connect(self._tools.open_vocabulary)
+        tb.vocab_export_requested.connect(self._tools.export_vocabulary)
+        tb.shortcuts_requested.connect(self._tools.open_shortcuts)
+        tb.bookmark_toggle_requested.connect(self._tools.toggle_bookmark)
+        tb.bookmark_jump_requested.connect(self._tools.jump_to_bookmark)
 
         # Sumário e grifos (popups)
         self.toc_popup.page_chosen.connect(self._goto_page_from_toc)
@@ -474,6 +478,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         sc("Ctrl+Shift+F", self._open_focus_dialog)
         sc("Ctrl+L", self._sync_login, reader_only=False)
         sc("Ctrl+B", self._toggle_library, reader_only=False)
+        sc("Ctrl+D", self._tools.toggle_bookmark)
+        sc("F1", self._tools.open_shortcuts, reader_only=False)
         sc("Tab", self._on_tab)
         sc("Esc", self._on_escape, reader_only=False)
 
@@ -816,179 +822,6 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.transport.set_session_text(f"sessão  {h:02d}:{m:02d}:{s:02d}")
         self._refresh_timeline()
 
-    def _open_stats_dialog(self):
-        StatsDialog(self).exec()
-
-    def _export_vocabulary(self):
-        entries = vocab.all_entries()
-        if not entries:
-            QMessageBox.information(
-                self, "Vocabulário vazio",
-                "Nenhuma palavra salva ainda.\n\n"
-                "Traduza uma palavra ou trecho e clique em \"Salvar\" para montar sua lista.")
-            return
-        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
-        dest, _ = QFileDialog.getSaveFileName(
-            self, "Exportar vocabulário para Anki", f"lercomigo_anki_{stamp}.tsv",
-            "Anki TSV (*.tsv);;CSV (*.csv);;Todos os arquivos (*.*)")
-        if not dest:
-            return
-        delim = ";" if dest.lower().endswith(".csv") else "\t"
-        try:
-            count = vocab.export_anki_csv(dest, delimiter=delim)
-        except Exception as e:
-            QMessageBox.critical(self, "Erro ao exportar", f"Não foi possível exportar:\n{e}")
-            return
-        QMessageBox.information(
-            self, "Vocabulário exportado",
-            f"{count} cartão(ões) exportado(s) para:\n{dest}\n\n"
-            "No Anki, use Arquivo → Importar.")
-
-    def _download_book_offline(self):
-        if getattr(self, "_offline_cancel", None) is not None:
-            self.transport.show_status("Já existe um download offline em andamento.", False)
-            return
-        if not self.renderer or not self.current_path:
-            QMessageBox.information(
-                self, "Nenhum livro aberto",
-                "Abra um livro primeiro para baixar o áudio dele para uso offline.")
-            return
-        chunks = collect_book_chunks(self.renderer)
-        if not chunks:
-            QMessageBox.information(
-                self, "Sem texto",
-                "Este livro não possui texto selecionável para gerar áudio.")
-            return
-        if not ask_yes_no(
-            self, "Baixar áudio offline",
-            f"Gerar e salvar {len(chunks)} trecho(s) de áudio em disco em segundo plano?\n\n"
-            f"Voz: {self._pref_voice_name}\n"
-            f"Velocidade: {self._pref_speed_label}\n\n"
-            "Você pode continuar lendo normalmente enquanto o download acontece. "
-            "Para cancelar, abra o menu ⋯ → Cancelar download offline."):
-            return
-
-        cancel_event = threading.Event()
-        self._offline_cancel = cancel_event
-        self.topbar.set_offline_downloading(True)
-        self.transport.show_status(f"⬇ Baixando offline em segundo plano: 0/{len(chunks)}", False)
-
-        voice = self._voice
-        speed = self._speed
-        book_path = self.current_path
-        book_name = os.path.basename(book_path)
-
-        def _worker():
-            done, total, failed = download_book_audio(
-                chunks,
-                voice,
-                speed,
-                cancel_event=cancel_event,
-                on_progress=lambda d, t, f: self.sig_offline_progress.emit(d, t, f) if self._alive else None,
-                book_path=book_path,
-                book_name=book_name,
-            )
-            if self._alive:
-                self.sig_offline_done.emit(done, total, failed, cancel_event.is_set())
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _cancel_offline_download(self):
-        cancel = getattr(self, "_offline_cancel", None)
-        if cancel is not None:
-            cancel.set()
-            self.transport.show_status("Cancelando download offline…", False)
-
-    def _on_offline_progress(self, done: int, total: int, failed: int):
-        extra = f" · {failed} falha(s)" if failed else ""
-        self.transport.show_status(f"⬇ Offline: {done}/{total}{extra}", False)
-
-    def _on_offline_done(self, done: int, total: int, failed: int, cancelled: bool):
-        self._offline_cancel = None
-        self.topbar.set_offline_downloading(False)
-        self._sync_offline_indicator()
-        if cancelled:
-            self.transport.show_status(
-                f"Download offline cancelado ({done}/{total} salvos — pode retomar depois).", False)
-        elif failed:
-            self.transport.show_status(
-                f"⚠ Offline concluído com falhas: {done - failed}/{total} salvos ({failed} falhas).", True)
-        else:
-            self.transport.show_status(
-                f"✓ Livro pronto para uso offline ({total} trecho(s) salvos).", False)
-
-    def _sync_offline_indicator(self):
-        has_book = bool(self.current_path) and has_offline_book(self.current_path)
-        self.topbar.set_offline_has_book(has_book)
-
-    def _delete_book_offline(self):
-        if not self.current_path or not has_offline_book(self.current_path):
-            self._sync_offline_indicator()
-            return
-        name = os.path.basename(self.current_path)
-        if not ask_yes_no(
-            self,
-            "Excluir áudio offline",
-            f'Excluir o áudio offline de "{name}"?\n\nO arquivo PDF e o progresso não serão apagados.',
-        ):
-            return
-        removed, freed = delete_book_offline_audio(self.current_path)
-        self._sync_offline_indicator()
-        self.transport.show_status(
-            f"Áudio offline removido ({removed} trecho(s) · {format_size_mb(freed)} liberados).",
-            False,
-        )
-
-    def _manage_offline_books(self):
-        dlg = OfflineBooksDialog(self, on_changed=self._sync_offline_indicator)
-        dlg.exec()
-        self._sync_offline_indicator()
-
-    def _create_backup(self):
-        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
-        dest, _ = QFileDialog.getSaveFileName(
-            self, "Fazer backup dos dados", f"lercomigo_backup_{stamp}.zip",
-            "Arquivo ZIP (*.zip)")
-        if not dest:
-            return
-        try:
-            included = backup.create_backup(dest)
-        except Exception as e:
-            QMessageBox.critical(self, "Erro no backup", f"Não foi possível criar o backup:\n{e}")
-            return
-        QMessageBox.information(
-            self, "Backup criado",
-            f"Backup salvo com {len(included)} arquivo(s):\n{', '.join(included) or 'nenhum'}"
-            f"\n\n{dest}")
-
-    def _restore_backup(self):
-        src, _ = QFileDialog.getOpenFileName(
-            self, "Restaurar backup", "", "Arquivo ZIP (*.zip)")
-        if not src:
-            return
-        if not ask_yes_no(
-            self, "Restaurar backup",
-            "Isto substituirá biblioteca, grifos, histórico e preferências locais.\n\n"
-            "Continuar?"):
-            return
-        # Fecha o livro ANTES de restaurar: assim a sessão/posição atual é
-        # salva sobre os dados antigos, e nada do livro aberto é gravado
-        # por cima do backup depois.
-        if self.current_path:
-            self._close_current_book()
-        try:
-            restored = backup.restore_backup(src)
-        except Exception as e:
-            QMessageBox.critical(self, "Erro ao restaurar", f"Backup inválido ou corrompido:\n{e}")
-            return
-        self._refresh_lib()
-        self._show_library()
-        QMessageBox.information(
-            self, "Backup restaurado",
-            f"{len(restored)} arquivo(s) restaurado(s).\n\n"
-            "Biblioteca, grifos e histórico já foram recarregados. Voz, zoom e "
-            "outras preferências passam a valer na próxima abertura do app.")
-
     def _set_sleep_timer(self, minutes: int):
         if minutes <= 0:
             self._sleep_timer.stop()
@@ -1064,6 +897,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         lib.set_shelf(path, shelf)
         self._refresh_lib()
 
+    def _on_title_changed(self, path: str, title: str):
+        lib.set_custom_title(path, title)
+        self._refresh_lib()
+
     def _on_lib_changed(self):
         self._update_finished_btn()
         self._refresh_lib()
@@ -1082,6 +919,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             delete_book_offline_audio(path)
         lib.remove(path)
         highlights.clear_book(path)
+        bookmarks.remove_book(path)
         self._refresh_lib()
 
     def _close_current_book(self):
@@ -1089,9 +927,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._save_session()
         self._reset_session_timer()
         self._stop_read_loop()
-        cancel = getattr(self, "_offline_cancel", None)
-        if cancel is not None:
-            cancel.set()
+        self._offline.cancel_if_running()
         self.player.pause()
         self.player.stop()
         self._timer_running = False
@@ -1117,6 +953,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.clear_page()
         self.topbar.set_book_open(False)
         self.topbar.set_offline_has_book(False)
+        self.topbar.set_bookmarked_pages([])
         self.topbar.set_finished(False)
         self._load_toc()
         self.view.clear()
@@ -1209,7 +1046,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_page_range(self.total_pages)
         self.topbar.set_book_open(True)
         self._load_toc()
-        self._sync_offline_indicator()
+        self._offline.sync_indicator()
+        self._tools.sync_bookmarks()
         self._update_finished_btn()
 
         self._migrate_highlights()
@@ -1296,9 +1134,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 event.ignore()
                 return
         self._alive = False
-        cancel = getattr(self, "_offline_cancel", None)
-        if cancel is not None:
-            cancel.set()
+        self._offline.cancel_if_running()
         self._stop_read_loop()
         self._save_session()
         self._sync_final_push()

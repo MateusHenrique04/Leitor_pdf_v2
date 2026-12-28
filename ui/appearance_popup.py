@@ -87,7 +87,7 @@ class AppearancePopup(QFrame):
         fit_frame, self._fit_btns, _ = _segmented_row([
             ("coluna", "Coluna"),
             ("largura", "Largura"),
-            ("pagina", "Página"),
+            ("pagina", "Pág. inteira"),
         ])
         for key, btn in self._fit_btns.items():
             btn.clicked.connect(lambda _=False, k=key: self.fit_mode_selected.emit(k))

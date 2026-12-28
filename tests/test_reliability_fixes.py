@@ -143,6 +143,7 @@ def test_recover_tts_retries_until_success(monkeypatch):
     async def fake_speak(text, voice, speed):
         return next(answers)
     monkeypatch.setattr(reading, "speak", fake_speak)
+    monkeypatch.setattr(reading, "speak_local_fallback", lambda *a: (b"", []))
 
     r = _FakeReader()
     audio, timings = asyncio.run(r._recover_tts("frase", 1))
@@ -163,6 +164,7 @@ def test_recover_tts_pauses_then_retries_after_play(monkeypatch):
             return b"ok", []
         return b"", []
     monkeypatch.setattr(reading, "speak", fake_speak)
+    monkeypatch.setattr(reading, "speak_local_fallback", lambda *a: (b"", []))
 
     async def scenario():
         task = asyncio.create_task(r._recover_tts("frase", 1))
@@ -186,6 +188,7 @@ def test_recover_tts_stops_when_generation_changes(monkeypatch):
         r.current = False                          # usuário navegou
         return b"", []
     monkeypatch.setattr(reading, "speak", fake_speak)
+    monkeypatch.setattr(reading, "speak_local_fallback", lambda *a: (b"", []))
 
     assert asyncio.run(r._recover_tts("frase", 1)) == (b"", [])
     assert r.player.pauses == 0

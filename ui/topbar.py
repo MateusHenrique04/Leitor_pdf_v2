@@ -90,7 +90,11 @@ class TopBar(QFrame):
     offline_cancel_requested = Signal()
     offline_delete_requested = Signal()
     offline_manage_requested = Signal()
+    vocab_manage_requested = Signal()
     vocab_export_requested = Signal()
+    shortcuts_requested = Signal()
+    bookmark_toggle_requested = Signal()
+    bookmark_jump_requested = Signal(int)  # página base 0
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -102,6 +106,7 @@ class TopBar(QFrame):
         self._sleep_remaining_min = 0
         self._offline_active = False
         self._offline_has_book = False
+        self._bookmarked_pages: list[int] = []
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(10, 4, 10, 4)
@@ -230,6 +235,22 @@ class TopBar(QFrame):
         act_toc.setEnabled(self._book_open)
         act_toc.triggered.connect(self.toc_clicked)
 
+        bm_menu = menu.addMenu("Marcadores de página")
+        bm_menu.setEnabled(self._book_open)
+        is_bm = (self._page - 1) in self._bookmarked_pages if self._page > 0 else False
+        act_bm_toggle = bm_menu.addAction(
+            "Remover marcador desta página  (Ctrl+D)" if is_bm
+            else "Marcar página atual  (Ctrl+D)"
+        )
+        act_bm_toggle.triggered.connect(self.bookmark_toggle_requested)
+        if self._bookmarked_pages:
+            bm_menu.addSeparator()
+            for p_idx in self._bookmarked_pages:
+                act_p = bm_menu.addAction(f"Ir para página {p_idx + 1}")
+                act_p.triggered.connect(
+                    lambda _=False, p=p_idx: self.bookmark_jump_requested.emit(p)
+                )
+
         act_fin = menu.addAction(
             "Marcado como lido" if self._finished else "Marcar como lido")
         act_fin.setCheckable(True)
@@ -274,6 +295,9 @@ class TopBar(QFrame):
         menu.addAction("Gerenciar livros offline…").triggered.connect(
             self.offline_manage_requested
         )
+        menu.addAction("Vocabulário salvo…").triggered.connect(
+            self.vocab_manage_requested
+        )
         menu.addAction("Exportar vocabulário (Anki)…").triggered.connect(
             self.vocab_export_requested
         )
@@ -286,6 +310,8 @@ class TopBar(QFrame):
         auto.triggered.connect(self._on_auto_collapse)
 
         menu.addAction("Sincronização…  (Ctrl+L)").triggered.connect(self.sync_login_clicked)
+        menu.addSeparator()
+        menu.addAction("Atalhos de teclado…  (F1)").triggered.connect(self.shortcuts_requested)
 
         pos = self._more_btn.mapToGlobal(
             QPoint(self._more_btn.width() - menu.sizeHint().width(),
@@ -371,6 +397,9 @@ class TopBar(QFrame):
 
     def set_sleep_remaining(self, minutes: int):
         self._sleep_remaining_min = max(0, int(minutes))
+
+    def set_bookmarked_pages(self, pages: list[int]):
+        self._bookmarked_pages = sorted({int(p) for p in pages if int(p) >= 0})
 
     def set_reading_active(self, active: bool):
         self._reading_btn.setChecked(active)
