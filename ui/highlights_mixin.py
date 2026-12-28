@@ -183,8 +183,8 @@ class HighlightsMixin:
             return
         spans = h.get("spans") or [h]
         if page - 1 == self.current_page:
-            self.view.focus_rect(spans[0])
-            self.view.flash(spans)
+            self.view.focus_rect({**spans[0], "page": page - 1})
+            self.view.flash([{**s, "page": page - 1} for s in spans])
         else:
             self._pending_flash = (page - 1, spans)
             self._pending_focus_y = spans[0]["y0"]

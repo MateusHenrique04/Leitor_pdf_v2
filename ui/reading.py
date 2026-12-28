@@ -153,9 +153,14 @@ class ReadingMixin:
             self.sig_show_page.emit(page)
 
             text = self.renderer.text_for_page(page)
+            if not self._is_current_gen(gen):
+                break
             if not text:
-                self.current_page += 1
-                self.current_chunk_idx = 0
+                with self._state_lock:
+                    if not self._read_gen.is_current(gen):
+                        break
+                    self.current_page += 1
+                    self.current_chunk_idx = 0
                 continue
 
             # Detecta o idioma da página para o dicionário
@@ -163,8 +168,11 @@ class ReadingMixin:
 
             chunks = build_chunks(text)
             if not chunks:
-                self.current_page += 1
-                self.current_chunk_idx = 0
+                with self._state_lock:
+                    if not self._read_gen.is_current(gen):
+                        break
+                    self.current_page += 1
+                    self.current_chunk_idx = 0
                 continue
 
             start_idx = self.current_chunk_idx
@@ -281,13 +289,18 @@ class ReadingMixin:
             with self._state_lock:
                 if not self._read_gen.is_current(gen):
                     break
-                self.current_page += 1
+                next_page = self.current_page + 1
+                finished_book = next_page >= self.total_pages
+                self.current_page = max(0, self.total_pages - 1) if finished_book else next_page
                 self.current_chunk_idx = 0
-                finished_book = self.current_page >= self.total_pages
                 current_path = self.current_path
-            if finished_book and current_path:
-                lib.mark_finished(current_path, True)
-                self.sig_lib_changed.emit()
+            if finished_book:
+                if current_path:
+                    lib.mark_finished(current_path, True)
+                    self.sig_lib_changed.emit()
+                if self._alive:
+                    self.sig_playback_ended.emit()
+                break
 
     async def _recover_tts(self, text: str, gen: int) -> tuple[bytes, list[dict]]:
         """
@@ -326,6 +339,13 @@ class ReadingMixin:
         self.transport.show_status(
             "⚠ Serviço de voz indisponível — leitura pausada. "
             "Confira a conexão e aperte play para tentar de novo.", True)
+
+    def _on_playback_ended(self):
+        """Thread da UI: a narração chegou ao fim da última página."""
+        self.player.pause()
+        self.transport.set_playing(False)
+        self._timer_running = False
+        self._save_session()
 
     def _restart_loop(self):
         """Para o loop atual e reinicia da página/frase correntes — cada

@@ -115,6 +115,7 @@ class FocusMixin:
     def _init_focus(self):
         self._focus_active = False
         self._focus_end_ts = 0.0
+        self._focus_seq = 0
         self._focus_timer = QTimer(self)
         self._focus_timer.setInterval(1000)
         self._focus_timer.timeout.connect(self._focus_tick)
@@ -134,6 +135,7 @@ class FocusMixin:
             self._focus_start(dlg.minutes())
 
     def _focus_start(self, minutes: int):
+        self._focus_seq += 1
         self._focus_active = True
         self._focus_end_ts = time.time() + minutes * 60
         self._ui_focus_active(True)
@@ -160,11 +162,13 @@ class FocusMixin:
         self._focus_timer.stop()
         self._ui_focus_active(False)
         self._set_focus_text("✓ Foco concluído!")
-        QTimer.singleShot(5000, lambda: self._set_focus_text(""))
+        seq = self._focus_seq
+        QTimer.singleShot(5000, self, lambda: seq == self._focus_seq and self._set_focus_text(""))
         self.setWindowTitle("LER COMIGO  ✓ Foco concluído!")
-        QTimer.singleShot(4000, lambda: self.setWindowTitle("LER COMIGO"))
+        QTimer.singleShot(4000, self, lambda: seq == self._focus_seq and self.setWindowTitle("LER COMIGO"))
 
     def _focus_cancel(self):
+        self._focus_seq += 1
         self._focus_active = False
         self._focus_timer.stop()
         self._set_focus_text("")

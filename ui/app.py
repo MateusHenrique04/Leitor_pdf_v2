@@ -152,6 +152,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_search_done = Signal(int, list)
     sig_remote_progress = Signal(str, int, int)
     sig_tts_unavailable = Signal()
+    sig_playback_ended = Signal()
     sig_offline_progress = Signal(int, int, int)
     sig_offline_done = Signal(int, int, int, bool)
 
@@ -197,6 +198,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         theme = p.get("page_theme")
         self._pref_page_theme = theme if theme in PAGE_THEMES else DEFAULT_PAGE_THEME
         self._reading_mode = bool(p.get("reading_mode"))
+        self._pref_drag_scroll = bool(p.get("drag_scroll"))
         auto_collapse = p.get("auto_collapse")
         self._pref_auto_collapse = True if auto_collapse is None else bool(auto_collapse)
 
@@ -305,12 +307,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         col.setSpacing(0)
         self.topbar = TopBar()
         self.topbar.set_auto_collapse(self._pref_auto_collapse)
+        self.topbar.set_drag_scroll(self._pref_drag_scroll)
         self.topbar.set_highlight_color(self._highlight_color_hex)
         self.search_bar = SearchBar()
         self.view = PageView()
         self.view.restore(
             self._pref_zoom, self._pref_fit_mode, self._pref_page_theme,
-            self._pref_scroll_mode,
+            self._pref_scroll_mode, self._pref_drag_scroll,
         )
         self.transport = TransportBar(
             self._autoscroll_enabled,
@@ -355,6 +358,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_lib_changed.connect(self._on_lib_changed)
         self.sig_remote_progress.connect(self._on_remote_progress)
         self.sig_tts_unavailable.connect(self._on_tts_unavailable)
+        self.sig_playback_ended.connect(self._on_playback_ended)
         self.sig_offline_progress.connect(self._on_offline_progress)
         self.sig_offline_done.connect(self._on_offline_done)
 
@@ -373,6 +377,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.toggle_reading.connect(self._toggle_reading_mode)
         self.topbar.page_committed.connect(self._on_page_seek)
         self.topbar.search_clicked.connect(self._open_search)
+        self.topbar.drag_scroll_toggled.connect(self._on_drag_scroll_toggled)
         self.topbar.mark_toggled.connect(self.view.set_mark_mode)
 
         # Popover Aa (aparência)
@@ -693,11 +698,16 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._apply_reading_mode(animate=True)
 
     def _apply_reading_mode(self, animate: bool = False):
-        """A barra superior permanece sempre visível durante a leitura."""
+        """Alterna entre leitura focada (barras recolhidas) e normal."""
         self._collapse_timer.stop()
-        self.top_dock.set_open(True, animate)
-        self.top_handle.hide()
-        self.transport.set_compact(False, animate)
+        if self._reading_mode:
+            self.top_dock.set_open(False, animate)
+            self.top_handle.show()
+            self.transport.set_compact(True, animate)
+        else:
+            self.top_dock.set_open(True, animate)
+            self.top_handle.hide()
+            self.transport.set_compact(False, animate)
         self.topbar.set_reading_active(self._reading_mode)
 
     # ──────────────────────────────────────────────────────────────
@@ -753,6 +763,11 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             self._schedule_auto_collapse()
         else:
             self._auto_expand()
+
+    def _on_drag_scroll_toggled(self, on: bool):
+        self._pref_drag_scroll = bool(on)
+        self.view.set_drag_scroll(self._pref_drag_scroll)
+        prefs.set_value("drag_scroll", self._pref_drag_scroll)
 
     def eventFilter(self, obj, event):
         # Mouse entrou no PDF → conta o tempo para recolher; saiu → cancela.
@@ -1074,7 +1089,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._save_session()
         self._reset_session_timer()
         self._stop_read_loop()
+        cancel = getattr(self, "_offline_cancel", None)
+        if cancel is not None:
+            cancel.set()
+        self.player.pause()
         self.player.stop()
+        self._timer_running = False
+        self.transport.set_playing(False)
         if self.renderer:
             self.renderer.close()
             self.renderer = None
@@ -1083,9 +1104,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._timeline = None
         self._reading_pos = None
         self._anchor_seconds = 0.0
+        self._ephemeral_highlights = []
+        self._word_highlights = []
         self._search_gen += 1
         self._search_results = []
         self._search_idx = -1
+        self.search_bar.hide()
+        self.search_bar.set_count("")
         self.transport.set_seek_enabled(False)
         self.transport.reset_timeline()
         self.topbar.set_title("Nenhum livro aberto")
@@ -1093,6 +1118,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_book_open(False)
         self.topbar.set_offline_has_book(False)
         self.topbar.set_finished(False)
+        self._load_toc()
         self.view.clear()
         self._refresh_highlight_list()
 
@@ -1182,11 +1208,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_title(name[:50] + "…" if len(name) > 50 else name)
         self.topbar.set_page_range(self.total_pages)
         self.topbar.set_book_open(True)
+        self._load_toc()
         self._sync_offline_indicator()
         self._update_finished_btn()
 
         self._migrate_highlights()
         self._show_page(self.current_page)
+        self.transport.set_playing(False)
         self._start_read_loop()
 
     def _toggle_finished(self):
@@ -1268,6 +1296,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
                 event.ignore()
                 return
         self._alive = False
+        cancel = getattr(self, "_offline_cancel", None)
+        if cancel is not None:
+            cancel.set()
         self._stop_read_loop()
         self._save_session()
         self._sync_final_push()

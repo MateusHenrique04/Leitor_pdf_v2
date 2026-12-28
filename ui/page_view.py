@@ -241,6 +241,7 @@ class PageView(QGraphicsView):
         self._anchor_page: int = -1
         self._selection = None
         self.mark_mode = False
+        self._drag_scroll = False
         self._press: QPoint | None = None
         self._pan_last: QPoint | None = None
         self._moved = False
@@ -295,6 +296,10 @@ class PageView(QGraphicsView):
     @property
     def page_theme(self) -> str:
         return self._page_theme
+
+    @property
+    def drag_scroll(self) -> bool:
+        return self._drag_scroll
 
     @property
     def last_event_page(self) -> int:
@@ -405,10 +410,15 @@ class PageView(QGraphicsView):
         if self._is_continuous():
             self._paper.setVisible(False)
             self._pix.setVisible(False)
-            if self._cont_renderer is not renderer or not self._cont_pages:
-                self._build_continuous_scene(renderer)
-            self._apply_scale()
-            self._scroll_to_page(n, focus_y)
+            prev_prog = self._programmatic_scroll
+            self._programmatic_scroll = True
+            try:
+                if self._cont_renderer is not renderer or not self._cont_pages:
+                    self._build_continuous_scene(renderer)
+                self._apply_scale()
+                self._scroll_to_page(n, focus_y)
+            finally:
+                self._programmatic_scroll = prev_prog
             self._render_timer.start(20)
             return
 
@@ -487,11 +497,16 @@ class PageView(QGraphicsView):
         else:
             fit = min(vw / sw, vh / sh)
         self._scale = max(0.05, fit * self._zoom)
-        self.setTransform(QTransform.fromScale(self._scale, self._scale))
+        prev_prog = self._programmatic_scroll
+        self._programmatic_scroll = True
+        try:
+            self.setTransform(QTransform.fromScale(self._scale, self._scale))
+        finally:
+            self._programmatic_scroll = prev_prog
         self._update_cursor()
 
     def restore(self, zoom: float, fit_mode: str, page_theme: str | None = None,
-                scroll_mode: str | None = None):
+                scroll_mode: str | None = None, drag_scroll: bool | None = None):
         """Aplica zoom/modo/tema/rolagem salvos nas preferências, sem sinais
         nem redesenho (usado uma vez, antes de qualquer página existir)."""
         self._zoom = max(ZOOM_MIN, min(ZOOM_MAX, zoom))
@@ -501,6 +516,9 @@ class PageView(QGraphicsView):
         if page_theme in PAGE_THEMES:
             self._page_theme = page_theme
             self._paper.setBrush(QBrush(_paper_color(page_theme)))
+        if drag_scroll is not None:
+            self._drag_scroll = bool(drag_scroll)
+            self._update_cursor()
 
     def set_scroll_mode(self, mode: str):
         """Alterna entre exibição por página e rolagem vertical contínua."""
@@ -539,6 +557,7 @@ class PageView(QGraphicsView):
         if zoom == self._zoom:
             return
         self._zoom = zoom
+        self._token += 1
         self._apply_scale()
         self._render_timer.start(120)
         self.zoom_changed.emit(zoom)
@@ -557,6 +576,7 @@ class PageView(QGraphicsView):
         """Zoom 100% do ajuste atual, no topo da página."""
         changed = self._zoom != 1.0
         self._zoom = 1.0
+        self._token += 1
         self._apply_scale()
         self.scroll_to_top()
         self._render_timer.start(120)
@@ -829,10 +849,14 @@ class PageView(QGraphicsView):
         self.clear_selection()
         self._update_cursor()
 
+    def set_drag_scroll(self, on: bool):
+        self._drag_scroll = bool(on)
+        self._update_cursor()
+
     def _update_cursor(self):
         if self.mark_mode:
             cur = Qt.CursorShape.IBeamCursor
-        elif self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0:
+        elif self._drag_scroll and (self.verticalScrollBar().maximum() > 0 or self.horizontalScrollBar().maximum() > 0):
             cur = Qt.CursorShape.OpenHandCursor
         else:
             cur = Qt.CursorShape.ArrowCursor
@@ -924,7 +948,7 @@ class PageView(QGraphicsView):
                     {**s, "page": sel_page, "color": "#4A90E2", "opacity": 0.35}
                     for s in spans])
                 self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
-        elif self._moved and self._pan_last is not None:
+        elif self._drag_scroll and self._moved and self._pan_last is not None:
             d = pos - self._pan_last
             self._pan_last = pos
             self._vanim.stop()

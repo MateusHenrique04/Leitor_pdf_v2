@@ -205,7 +205,15 @@ class DictPopup(_RoundedPopup):
         self.setFixedHeight(max(130, height))
 
     def _request_translation(self):
-        if not ensure_translate_privacy(self):
+        parent_win = self.parent()
+        pos = self.pos()
+        word = self._word
+        src = None if not self._detected_lang else self._detected_lang
+        if not ensure_translate_privacy(parent_win):
+            return
+        if not self._alive:
+            if parent_win is not None and hasattr(parent_win, "_open_translate_popup"):
+                parent_win._open_translate_popup(word, pos)
             return
         self._trans_btn.setEnabled(False)
         self._trans_badge.setText("TRADUÇÃO")
@@ -213,8 +221,6 @@ class DictPopup(_RoundedPopup):
         self._trans_box.show()
         self._refit()
 
-        word = self._word
-        src = None if not self._detected_lang else self._detected_lang
         threading.Thread(
             target=self._fetch_translation,
             args=(word, src),
@@ -517,6 +523,10 @@ class DictPopupMixin:
                     return
             except RuntimeError:
                 pass
-        popup = TranslatePopup(self, text, result=result, loading=False)
+        target = prefs.get_all().get("translate_target_lang") or "pt-BR"
+        popup = TranslatePopup(self, text, result=result, loading=False, target_lang=target)
+        popup.target_lang_changed.connect(
+            lambda lang: self._change_translate_target(text, lang, global_pos)
+        )
         self._translate_popup = popup
         popup.show_near(global_pos)

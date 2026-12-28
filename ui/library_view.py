@@ -424,7 +424,8 @@ class _BookDelegate(QStyledItemDelegate):
         p.drawRect(cover.adjusted(0, 0, -1, -1))
 
         prog = float(index.data(ProgressRole) or 0.0)
-        if prog >= 0.999 and (index.data(SubRole) or "") == "Lido":
+        sub_text = index.data(SubRole) or ""
+        if prog >= 0.999 and (sub_text == "Lido" or sub_text.endswith(" · Lido")):
             badge = QRectF(cover.right() - 50, cover.top() + 6, 44, 18)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(0, 0, 0, 185))
