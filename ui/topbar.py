@@ -73,6 +73,7 @@ class TopBar(QFrame):
     next_page = Signal()
     search_clicked = Signal()
     mark_toggled = Signal(bool)
+    drag_scroll_toggled = Signal(bool)
     page_committed = Signal(int)   # número da página, base 1
     appearance_clicked = Signal()
     toc_clicked = Signal()
@@ -164,6 +165,12 @@ class TopBar(QFrame):
 
         self._btn_search = _tool_button("search", "Buscar no documento  (Ctrl+F)")
         self._btn_search.clicked.connect(self.search_clicked)
+        self.drag_scroll_button = _tool_button(
+            "hand",
+            "Arrastar página com o mouse (mãozinha)",
+            checkable=True,
+        )
+        self.drag_scroll_button.toggled.connect(self._on_drag_scroll_toggled)
         self.mark_button = _tool_button(
             "pencil",
             "Modo grifar: selecione para grifar na cor atual  (Ctrl+H liga/desliga, Esc sai)",
@@ -190,8 +197,8 @@ class TopBar(QFrame):
         self._reading_btn = _tool_button("expand", "Modo leitura  (Tab)", checkable=True)
         self._reading_btn.clicked.connect(self.toggle_reading)
 
-        for w in (self._btn_search, self.mark_button, self.highlights_button,
-                  self.appearance_button):
+        for w in (self._btn_search, self.drag_scroll_button, self.mark_button,
+                  self.highlights_button, self.appearance_button):
             rl.addWidget(w)
         rl.addSpacing(4)
         rl.addWidget(_vsep())
@@ -293,6 +300,10 @@ class TopBar(QFrame):
         self.mark_button.setIcon(icon("pencil", C["accent_text"] if on else C["text_soft"]))
         self.mark_toggled.emit(on)
 
+    def _on_drag_scroll_toggled(self, on: bool):
+        self.drag_scroll_button.setIcon(icon("hand", C["accent_text"] if on else C["text_soft"]))
+        self.drag_scroll_toggled.emit(on)
+
     # — API ——————————————————————————————————————————————
     def set_title(self, text: str):
         self._title.setText(clean_book_title(text))
@@ -344,6 +355,13 @@ class TopBar(QFrame):
 
     def set_auto_collapse(self, on: bool):
         self._auto_collapse = on
+
+    def set_drag_scroll(self, on: bool):
+        on = bool(on)
+        self.drag_scroll_button.blockSignals(True)
+        self.drag_scroll_button.setChecked(on)
+        self.drag_scroll_button.blockSignals(False)
+        self.drag_scroll_button.setIcon(icon("hand", C["accent_text"] if on else C["text_soft"]))
 
     def set_offline_downloading(self, active: bool):
         self._offline_active = bool(active)

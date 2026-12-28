@@ -72,6 +72,10 @@ _ICONS: dict[str, tuple[str, str]] = {
                           '<circle cx="19" cy="12" r="1.9"/>'),
     "chevs_down": (_STROKE, '<polyline points="6,5 12,11 18,5"/>'
                             '<polyline points="6,13 12,19 18,13"/>'),
+    "hand":       (_STROKE, '<path d="M18 11V6a2 2 0 0 0-4 0"/>'
+                            '<path d="M14 10V4a2 2 0 0 0-4 0v6"/>'
+                            '<path d="M10 10.5V6a2 2 0 0 0-4 0v8"/>'
+                            '<path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3L3.3 16.9a2 2 0 0 1 2.8-2.8L8 16"/>'),
 }
 
 _cache: dict[tuple, QIcon] = {}

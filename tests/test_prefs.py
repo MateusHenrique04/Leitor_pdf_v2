@@ -27,6 +27,7 @@ def test_get_all_returns_defaults_when_no_file_exists():
     all_prefs = prefs.get_all()
     assert all_prefs["voice"] is None
     assert all_prefs["autoscroll"] is True
+    assert all_prefs["drag_scroll"] is False
 
 
 def test_set_value_persists_and_is_read_back():

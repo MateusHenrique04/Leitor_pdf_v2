@@ -250,3 +250,110 @@ def test_page_view_continuous_scroll_layout_and_navigation(qapp):
     assert view.scroll_mode == "pagina"
     assert view._cont_pages == []
     view.close()
+
+
+def test_drag_scroll_default_off_and_topbar_toggle(qapp):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    from ui.page_view import PageView
+    from ui.topbar import TopBar
+
+    class _FakeRenderer:
+        total = 3
+
+        def page_size(self, n):
+            return (600.0, 1200.0)
+
+        def word_rects(self, n):
+            return []
+
+        def has_word_at(self, n, x, y):
+            return False
+
+    topbar = TopBar()
+    assert not topbar.drag_scroll_button.isChecked()
+    emitted = []
+    topbar.drag_scroll_toggled.connect(emitted.append)
+
+    view = PageView()
+    view.resize(600, 400)
+    view.show()
+    view.show_page(_FakeRenderer(), 0)
+    qapp.processEvents()
+
+    assert view.drag_scroll is False
+    assert view.viewport().cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    def _drag(dy):
+        p0 = QPointF(50, 100)
+        p1 = QPointF(50, 100 + dy)
+        press = QMouseEvent(
+            QMouseEvent.Type.MouseButtonPress, p0, p0,
+            Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        )
+        move = QMouseEvent(
+            QMouseEvent.Type.MouseMove, p1, p1,
+            Qt.MouseButton.NoButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+        )
+        release = QMouseEvent(
+            QMouseEvent.Type.MouseButtonRelease, p1, p1,
+            Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        )
+        view.mousePressEvent(press)
+        view.mouseMoveEvent(move)
+        view.mouseReleaseEvent(release)
+
+    v0 = view.verticalScrollBar().value()
+    _drag(-80)
+    assert view.verticalScrollBar().value() == v0
+
+    # Ativa pelo botão da topbar e valida pan + cursor
+    topbar.drag_scroll_button.click()
+    assert emitted == [True]
+    assert topbar.drag_scroll_button.isChecked()
+    view.set_drag_scroll(True)
+    assert view.drag_scroll is True
+    assert view.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
+
+    _drag(-80)
+    assert view.verticalScrollBar().value() > v0
+
+    # set_drag_scroll na topbar não reemite o sinal
+    topbar.set_drag_scroll(False)
+    assert not topbar.drag_scroll_button.isChecked()
+    assert emitted == [True]
+
+    view.close()
+    topbar.close()
+
+
+def test_continuous_show_page_does_not_emit_spurious_page_zero(qapp):
+    from ui.page_view import PageView
+
+    class _FakeRenderer:
+        total = 20
+
+        def page_size(self, n):
+            return (600.0, 800.0)
+
+        def word_rects(self, n):
+            return []
+
+        def has_word_at(self, n, x, y):
+            return False
+
+    view = PageView()
+    view.resize(600, 400)
+    view.show()
+    view.set_scroll_mode("continuo")
+
+    emitted = []
+    view.visible_page_changed.connect(emitted.append)
+
+    view.show_page(_FakeRenderer(), 10)
+    qapp.processEvents()
+
+    assert emitted == []
+    assert view._last_reported_page == 10
+    view.close()
