@@ -8,13 +8,13 @@ desktop atual. Ele complementa o [README.md](README.md) e o
 
 Ler Comigo e um aplicativo desktop para Windows, Linux e macOS que:
 
-- abre e renderiza PDFs;
+- abre e renderiza livros (`.pdf`, `.epub`, `.mobi`, `.xps`, `.fb2`, `.cbz`);
 - extrai texto e divide o conteudo em trechos;
-- sintetiza e reproduz narração com edge-tts e pygame;
+- sintetiza e reproduz narração com edge-tts e pygame (com cache em disco, pré-download offline e fallback local Windows);
 - destaca trecho e palavra sincronizados com a leitura;
-- mantem biblioteca, progresso e historico locais;
-- oferece grifos, busca no documento, sumario e dicionario;
-- permite modo leitura, modo foco e ajustes de zoom/apresentacao;
+- mantem biblioteca (com estantes, capas e título personalizado), progresso, marcadores de página, vocabulário (Anki) e historico locais;
+- oferece grifos, busca no documento, sumario, dicionario e tradutor online;
+- permite modo leitura, modo foco, temporizador de sono e ajustes de zoom/apresentacao;
 - sincroniza o progresso por Firebase Authentication e Realtime Database.
 
 A versao atual usa Python 3.11+ e PySide6/Qt. O aplicativo nao usa Tkinter,
@@ -77,20 +77,29 @@ main.spec               receita PyInstaller
 
 core/
   pdf_renderer.py       PyMuPDF, cache e busca
+  covers.py             detecção de capa e metadados do livro
   text.py               divisao de frases e trechos
-  tts.py                comunicacao com edge-tts
-  player.py             reproducao pygame
+  tts.py                comunicacao com edge-tts + fallback local Windows
+  tts_cache.py          cache LRU em disco de áudio e word-timings
+  offline_audio.py      pré-download e manifesto de áudio offline
+  player.py             reproducao pygame (MP3 e WAV)
   duration.py           estimativa da duracao
   generation.py         invalidacao de trabalho assincrono
   word_sync.py          sincronizacao visual das palavras
   dictionary.py         busca de definicoes
   translator.py         traducao online (Google Translate + MyMemory)
-  book_key.py           hash SHA-256 do PDF
+  http_cache.py         cache em disco para dicionário/tradutor
+  stats.py              agregação de estatísticas de leitura
+  book_key.py           hash SHA-256 do livro
   firebase_sync.py      cliente REST Firebase
 
 data/
-  _jsonio.py            leitura JSON atomica e recuperacao
-  library.py            biblioteca e progresso
+  _jsonio.py            leitura/escrita JSON atomica com retry Windows e recuperacao
+  _secrets.py           ofuscação/proteção local de credenciais de sessão
+  library.py            biblioteca, progresso, estantes e título personalizado
+  bookmarks.py          marcadores simples de página por livro
+  vocabulary.py         vocabulário salvo e exportação Anki (TSV/CSV)
+  backup.py             exportação e restauração de dados em .zip
   history.py            historico de sessoes
   highlights.py         grifos persistentes
   prefs.py              preferencias
@@ -98,18 +107,26 @@ data/
 
 ui/
   app.py                janela principal, atalhos, ciclo de vida e composição
-  reading.py            loop de leitura TTS e navegação por página/trecho
-  page_view.py          canvas da página, zoom, pan, temas, camadas de grifo e seleção
-  library_view.py       tela de biblioteca em grade com capas em cache (Ctrl+B)
+  offline_controller.py controlador de download/gerência de áudio offline
+  tools_controller.py   controlador de diálogos auxiliares, backup, vocabulário e marcadores
+  reading.py            loop de leitura TTS, timeline e navegação por página/trecho
+  page_view.py          canvas da página, zoom, pan, rolagem contínua/página, camadas de grifo
+  page_render.py        helpers de coloração de temas (Original/Sépia/Escuro) e HighlightItem
+  library_view.py       tela de biblioteca em grade com card Continuar Lendo (Ctrl+B)
+  library_cards.py      renderização de capas, BookDelegate e SortButton
   transport.py          barra inferior: transporte, timeline, voz, velocidade, volume
   topbar.py             barra superior: contexto, página, ferramentas e menu ⋯
-  appearance_popup.py   popover Aa (tema, ajuste, zoom, cor do grifo de leitura)
+  appearance_popup.py   popover Aa (tema, ajuste Coluna/Largura/Pág. inteira, rolagem, zoom)
   highlights_popup.py   popover de grifos manuais (cor, busca, filtro, desfazer, exportar)
   search.py             barra de busca (Ctrl+F) e lógica de busca no documento
   highlights_mixin.py   grifos manuais/efêmeros, notas, busca na lista e exportação
   dict_popup.py         popup de dicionário e tradução ao clicar/selecionar
   toc_window.py         montagem e navegação do sumário (TOC)
   focus_dialog.py       diálogo e temporizador do modo foco
+  stats_dialog.py       diálogo de estatísticas de leitura
+  offline_dialog.py     diálogo de gerenciamento de livros offline
+  vocabulary_dialog.py  gerenciador visual do vocabulário salvo
+  shortcuts_dialog.py   diálogo de consulta de atalhos (F1)
   sync_mixin.py         login (Ctrl+L) e sincronização de progresso Firebase
   theme.py              paleta Qt e folhas de estilo QSS
   icons.py              ícones vetoriais SVG
@@ -259,23 +276,26 @@ caminho sao removidos. O PDF no disco nao e apagado.
 
 ## 11. Persistencia
 
-Os JSON ficam na pasta do executavel/script quando gravavel. Caso contrario,
-`config.py` usa uma pasta de dados do usuario:
+Os JSON ficam na pasta definida por `LERCOMIGO_DATA_DIR`, na pasta do
+executável/script quando aplicável (modo portátil ou dados já existentes), ou
+em uma pasta de dados do usuário:
 
-- Windows: `%APPDATA%/Lector`;
-- Linux/macOS: pasta equivalente na base de dados do usuario.
+- Windows: `%APPDATA%/LerComigo` (com fallback legado para `Lector` se já contiver dados);
+- Linux/macOS: pasta equivalente na base de dados do usuário (`XDG_DATA_HOME` / `~/.local/share`).
 
 Arquivos principais:
 
 | Arquivo | Conteudo |
 |---|---|
-| `library.json` | caminho, pagina, trecho, total e conclusao |
+| `library.json` | caminho, pagina, trecho, total, estante, título personalizado e conclusao |
 | `highlights.json` | grifos persistentes |
+| `bookmarks.json` | marcadores simples de página por livro |
+| `vocabulary.json` | vocabulário salvo para revisão e Anki |
 | `history.json` | sessoes de leitura |
 | `prefs.json` | preferencias |
 | `.window_geometry` | geometria Qt |
 | `sync_session.json` | ID do dispositivo e refresh token |
-| `book_keys.json` | cache do SHA-256 por PDF |
+| `book_keys.json` | cache do SHA-256 por livro |
 
 Os arquivos de sincronizacao e suas credenciais nao devem ser commitados.
 
@@ -301,7 +321,7 @@ PDF:
 O progresso e salvo ao navegar, pausar, trocar de livro e fechar. O trecho
 local (`last_chunk_idx`) e restaurado na proxima abertura.
 
-[data/_jsonio.py](data/_jsonio.py) grava `library.json`, `highlights.json`, `history.json` e `prefs.json` por arquivo temporário e substituição atômica. Dados inválidos podem ser preservados em cópia de backup/corrompido. Já `sync_session.json` ([data/sync.py](data/sync.py)) e `book_keys.json` ([core/book_key.py](core/book_key.py)) usam gravação direta no arquivo.
+[data/_jsonio.py](data/_jsonio.py) grava todos os arquivos JSON de estado por arquivo temporário e substituição atômica (com `RLock` por arquivo e retry para `PermissionError` transitório no Windows). Dados inválidos são preservados em cópia `.corrupted`.
 
 ## 12. Identidade do PDF e sincronizacao
 
@@ -472,10 +492,12 @@ dist/LerComigo.exe
 | Ctrl+H | Alternar modo grifar |
 | Ctrl+Z | Desfazer grifo |
 | Ctrl+B | Abrir/fechar biblioteca |
-| Ctrl+O | Abrir PDF |
+| Ctrl+D | Marcar/desmarcar página atual |
+| Ctrl+O | Abrir livro |
 | Ctrl+L | Login de sincronizacao |
 | Ctrl+0 | Resetar zoom |
 | Ctrl+Shift+F | Modo foco |
+| F1 | Atalhos de teclado |
 | Tab | Alternar modo leitura |
 | Esc | Fechar popup/busca/dialogo |
 | + / - | Zoom |
@@ -489,11 +511,9 @@ dist/LerComigo.exe
 - PDFs reexportados podem nao gerar a mesma chave.
 - A sincronizacao nao possui outbox/reconexao duravel.
 - A segurança remota depende das Realtime Database Security Rules.
-- Refresh token fica local em JSON e precisa ser protegido.
-- Dicionario em memoria nao persiste no disco.
+- Refresh token fica local em JSON (ofuscado) e precisa ser protegido.
 - Busca de grifo pode falhar em layouts irregulares.
 - O app abre um unico documento por vez.
-- Nao ha retry robusto para falha de TTS.
 
 Melhorias futuras devem separar identidade da obra, outbox offline,
 repositorio remoto, revisao/conflito e interface de conta.
@@ -510,4 +530,4 @@ repositorio remoto, revisao/conflito e interface de conta.
 | Base dir | Pasta local usada para os JSON de estado. |
 | Ponto PDF | Unidade nativa do PDF usada pela PyMuPDF. |
 
-Documento atualizado em 22/12/2026.
+Documento atualizado em 28/12/2026.

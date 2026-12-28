@@ -2,9 +2,12 @@
 
 ## 1. Estado atual
 
-O Ler Comigo é um aplicativo desktop que abre PDFs locais, renderiza páginas,
-extrai texto, narra com TTS, sincroniza o destaque palavra a palavra e oferece
-biblioteca, progresso, grifos, busca, sumário, dicionário e modo foco.
+O Ler Comigo é um aplicativo desktop que abre livros locais (`.pdf`, `.epub`,
+`.mobi`, `.xps`, `.fb2`, `.cbz`), renderiza páginas, extrai texto, narra com
+TTS (com cache em disco, download offline e fallback local no Windows),
+sincroniza o destaque palavra a palavra e oferece biblioteca, progresso,
+grifos, marcadores de página, vocabulário (Anki), busca, sumário, dicionário,
+tradutor e modo foco.
 
 A implementacao atual usa Python 3.11+ e PySide6/Qt. Os dados locais sao
 persistidos em JSON. Tambem existe uma integracao funcional com Firebase
@@ -29,25 +32,26 @@ Estrutura principal:
 |---|---|
 | `main.py` | Cria `QApplication`, aplica tema e abre `ui.app.App`. |
 | `config.py` | Preferencias padrao, paleta, fontes, vozes, velocidades e caminhos. |
-| `ui/app.py` | Compoe a janela, conecta acoes, abre PDFs e coordena o ciclo de vida. |
-| `ui/reading.py` | Loop de leitura, navegacao por trecho e sincronizacao da palavra. |
-| `ui/page_view.py` | Exibição da página (`QGraphicsView`), ajuste em coluna (`860 px` máx.)/largura/página inteira, sombra, temas de página (`Original`/`Sépia`/`Escuro`), zoom, pan, camadas de grifo arredondadas (karaokê animado) e seleção de texto. |
-| `ui/library_view.py` | Tela de biblioteca em grade com capas em cache (`.covers/`), card "Continuar lendo", etiqueta `✓ Lido`, filtros, ordenação e busca. |
+| `ui/app.py` | Compõe a janela, conecta ações, abre livros e coordena o ciclo de vida. |
+| `ui/reading.py` | Loop de leitura, navegação por trecho, timeline com confirmação de salto e sincronização da palavra. |
+| `ui/page_view.py`, `ui/page_render.py` | Exibição da página (`QGraphicsView`, modos por página e rolagem contínua), ajuste em coluna/largura/página inteira, temas de página (`Original`/`Sépia`/`Escuro`), zoom, pan e camadas de grifo. |
+| `ui/library_view.py`, `ui/library_cards.py` | Tela de biblioteca em grade com capas em cache (`.covers/`), card "Continuar lendo" (`Pág. X de Y · %`), renomeação de título, estantes, filtros, ordenação e busca. |
 | `ui/topbar.py`, `ui/transport.py` | Barra superior em 3 zonas (contexto/capítulo, navegação centralizada, ferramentas + menu `⋯`) e player em pílula centralizada com play circular e marcadores de capítulo na timeline. |
-| `ui/appearance_popup.py`, `ui/highlights_popup.py`, `ui/toc_window.py` | Popovers ancorados à barra superior: menu `Aa` (tema da página, ajuste, zoom e cor do grifo de leitura), grifos manuais (cor inline, busca, filtro, desfazer, exportar) e sumário (TOC). |
-| `ui/search.py`, `ui/dict_popup.py`, `ui/focus_dialog.py` | Busca (`Ctrl+F`), popup de dicionário e modo foco. |
+| `ui/appearance_popup.py`, `ui/highlights_popup.py`, `ui/toc_window.py` | Popovers ancorados à barra superior: menu `Aa` (tema da página, ajuste `Coluna`/`Largura`/`Pág. inteira`, rolagem, zoom e cor do grifo de leitura), grifos manuais e sumário (TOC). |
+| `ui/offline_controller.py`, `ui/tools_controller.py` | Controladores desacoplados para download/gerência de áudio offline, estatísticas, vocabulário, atalhos, backup `.zip` e marcadores de página. |
+| `ui/search.py`, `ui/dict_popup.py`, `ui/focus_dialog.py`, `ui/stats_dialog.py`, `ui/offline_dialog.py`, `ui/vocabulary_dialog.py`, `ui/shortcuts_dialog.py` | Busca (`Ctrl+F`), popup de dicionário/tradutor, modo foco, estatísticas, livros offline, vocabulário salvo e ajuda de atalhos (`F1`). |
 | `ui/collapsible.py`, `ui/widgets.py`, `ui/icons.py`, `ui/theme.py` | Dock superior recolhível, `ClickSlider` com marcadores de capítulo, ícones SVG e QSS/paleta (destaque âmbar; vermelho apenas para erro/perigo). |
 | `ui/highlights_mixin.py` | Grifos manuais, destaque da leitura, notas, busca e exportação. |
 | `ui/sync_mixin.py` | Login (`Ctrl+L`), consulta remota, envio e aplicação do progresso. |
-| `core/pdf_renderer.py` | Abstrai PyMuPDF (renderização, extração, busca, sumário e seleção de palavras). |
-| `core/tts.py`, `core/player.py`, `core/text.py` | Síntese, reprodução e segmentação do texto. |
-| `core/duration.py`, `core/generation.py`, `core/word_sync.py`, `core/dictionary.py`, `core/translator.py` | Linha do tempo estimada, cancelamento por geração, sincronia por palavra, dicionário e tradução online. |
-| `core/book_key.py` | Calcula e memoiza a chave SHA-256 do PDF. |
+| `core/pdf_renderer.py`, `core/covers.py` | Abstrai PyMuPDF (renderização, extração, busca, sumário, seleção de palavras) e geração/detecção de capas. |
+| `core/tts.py`, `core/tts_cache.py`, `core/offline_audio.py`, `core/player.py`, `core/text.py` | Síntese `edge-tts` (com fallback local Windows), cache LRU em disco, pré-download offline, reprodução `pygame` (MP3/WAV) e segmentação do texto. |
+| `core/duration.py`, `core/generation.py`, `core/word_sync.py`, `core/dictionary.py`, `core/translator.py`, `core/http_cache.py`, `core/stats.py` | Linha do tempo estimada, cancelamento por geração, sincronia por palavra, dicionário, tradutor online, cache HTTP e estatísticas. |
+| `core/book_key.py` | Calcula e memoiza a chave SHA-256 do livro. |
 | `core/firebase_sync.py` | Cliente REST de Firebase Auth e Realtime Database. |
-| `data/library.py` | Biblioteca local e progresso por caminho. |
-| `data/sync.py` | Associa o cliente Firebase aos arquivos locais e aos livros. |
+| `data/library.py`, `data/bookmarks.py`, `data/vocabulary.py`, `data/backup.py` | Biblioteca local (estantes e título personalizado), marcadores de página, vocabulário Anki e backup/restauração `.zip`. |
+| `data/sync.py`, `data/_secrets.py` | Associa o cliente Firebase aos arquivos locais e protege segredos da sessão. |
 | `data/highlights.py`, `data/history.py`, `data/prefs.py` | Grifos (com notas, spans e desfazer), histórico e preferências locais. |
-| `data/_jsonio.py` | Leitura, escrita atômica e recuperação de JSON. |
+| `data/_jsonio.py` | Leitura, escrita atômica thread-safe (com retry no Windows) e recuperação de JSON. |
 
 `ui/app.py` usa uma composição de mixins (`ReadingMixin`, `HighlightsMixin`,
 `SearchMixin`, `DictPopupMixin`, `TocMixin`, `FocusMixin`, `SyncMixin`). Arquivos
@@ -73,9 +77,10 @@ por hash nao foi aplicada: a biblioteca continua por caminho local.
 
 ## 4. Persistencia local
 
-Os arquivos de estado ficam na pasta do executavel/script quando ela permite
-escrita. Caso contrario, `config.py` cai para uma pasta de dados do usuario,
-como `%APPDATA%/Lector` no Windows.
+Os arquivos de estado ficam na pasta definida por `LERCOMIGO_DATA_DIR` (quando
+informada), na pasta do executável/script em modo portátil ou quando já há
+dados locais graváveis; caso contrário, `config.py` usa `%APPDATA%/LerComigo`
+no Windows (mantendo compatibilidade com a pasta legada `Lector` se existir).
 
 Campos observados em `library.json`:
 
@@ -94,18 +99,20 @@ intervalo do PDF.
 Outros arquivos locais:
 
 - `highlights.json`: grifos por caminho e pagina.
+- `bookmarks.json`: marcadores simples de pagina por livro.
+- `vocabulary.json`: palavras e trechos salvos para revisao e exportacao Anki.
 - `history.json`: sessoes com inicio, duracao e nome do livro.
-- `prefs.json`: voz, velocidade, volume, zoom, modo de ajuste (`fit_mode`: `coluna` | `largura` | `pagina`), tema da página (`page_theme`: `original` | `sepia` | `escuro`), auto-scroll, cor do grifo manual (`highlight_color_label`), cor do grifo de leitura TTS (`reading_highlight_color_label`) e preferências da UI.
+- `prefs.json`: voz, velocidade, volume, zoom, modo de ajuste (`fit_mode`: `coluna` | `largura` | `pagina`), modo de rolagem (`scroll_mode`: `pagina` | `continuo`), tema da página (`page_theme`: `original` | `sepia` | `escuro`), auto-scroll, cor do grifo manual (`highlight_color_label`), cor do grifo de leitura TTS (`reading_highlight_color_label`) e preferências da UI.
 - `.window_geometry`: geometria da janela Qt.
-- `sync_session.json`: ID do dispositivo e refresh token da conta sincronizada.
+- `sync_session.json`: ID do dispositivo e refresh token da conta sincronizada (ofuscado via `data/_secrets.py`).
 - `book_keys.json`: cache caminho/tamanho/modificacao/hash SHA-256.
 
-Para `library.json`, `highlights.json`, `history.json` e `prefs.json`, a escrita
-JSON usa arquivo temporário e substituição atômica (`data/_jsonio.py`), e a
-leitura registra e preserva cópia `.corrupted` quando o JSON está corrompido.
-Já `sync_session.json` (`data/sync.py`) e `book_keys.json` (`core/book_key.py`)
-fazem escrita direta no arquivo atual. Os arquivos locais não devem ser
-publicados em repositórios ou cópias públicas.
+Todos os arquivos JSON principais (`library.json`, `highlights.json`,
+`bookmarks.json`, `vocabulary.json`, `history.json`, `prefs.json`,
+`sync_session.json` e `book_keys.json`) usam escrita atômica com `RLock` por
+arquivo e retry para `PermissionError` transitório no Windows (`data/_jsonio.py`),
+preservando cópia `.corrupted` quando um JSON está corrompido. Os arquivos
+locais não devem ser publicados em repositórios ou cópias públicas.
 
 ## 5. Sincronizacao Firebase implementada
 
@@ -265,4 +272,4 @@ do encerramento da janela.
 `data/_jsonio.py`, `data/highlights.py`, `data/prefs.py`,
 `library.json`, `sync_session.json`, `book_keys.json` e `tests/`.
 
-Documento atualizado em 22/12/2026.
+Documento atualizado em 28/12/2026.
