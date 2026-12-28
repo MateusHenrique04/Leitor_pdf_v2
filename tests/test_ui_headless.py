@@ -176,3 +176,77 @@ def test_reveal_in_folder_windows_falls_back_to_parent(tmp_path, monkeypatch):
     assert popen_calls == []
     assert len(opened) == 1
     assert os.path.normpath(opened[0]) == os.path.normpath(str(pdf_dir))
+
+
+def test_appearance_popup_scroll_mode_toggle(qapp):
+    popup = AppearancePopup(
+        page_theme="original",
+        fit_mode="coluna",
+        zoom=1.0,
+        color_label=config.DEFAULT_HIGHLIGHT_LABEL,
+        reading_highlight_mode="trecho_palavra",
+        scroll_mode="pagina",
+    )
+    assert popup._scroll_btns["pagina"].isChecked()
+    assert not popup._scroll_btns["continuo"].isChecked()
+
+    emitted = []
+    popup.scroll_mode_selected.connect(emitted.append)
+    popup._scroll_btns["continuo"].click()
+    assert emitted == ["continuo"]
+    assert popup._scroll_btns["continuo"].isChecked()
+
+    popup.set_scroll_mode("pagina")
+    assert popup._scroll_btns["pagina"].isChecked()
+    popup.close()
+
+
+def test_page_view_continuous_scroll_layout_and_navigation(qapp):
+    from ui.page_view import PageView
+
+    class _FakeRenderer:
+        total = 5
+
+        def page_size(self, n):
+            return (600.0, 800.0) if n != 2 else (500.0, 700.0)
+
+        def render_raw(self, n, scale):
+            w, h = 60, 80
+            return (w, h, bytes([255] * (w * h * 3)))
+
+        def word_rects(self, n):
+            return []
+
+        def has_word_at(self, n, x, y):
+            return False
+
+    view = PageView()
+    view.resize(900, 700)
+    view.show()
+    renderer = _FakeRenderer()
+
+    view.set_scroll_mode("continuo")
+    view.show_page(renderer, 0)
+    qapp.processEvents()
+
+    assert view.scroll_mode == "continuo"
+    assert len(view._cont_pages) == 5
+    # Página 2 é mais estreita (500 vs 600) e deve ficar centralizada em x=50.
+    assert view._cont_pages[2].x == 50.0
+    # Cada página fica abaixo da anterior com espaçamento PAGE_GAP_PT.
+    assert view._cont_pages[1].y == 800.0 + config.PAGE_GAP_PT
+    assert view._cont_pages[2].y == 1600.0 + 2 * config.PAGE_GAP_PT
+    assert view._page_at_scene_y(view._cont_pages[3].y + 10) == 3
+
+    # Coordenadas de destaque devem ser deslocadas pelo offset vertical da página.
+    view.set_saved_highlights([
+        {"page": 1, "x0": 10, "y0": 20, "x1": 100, "y1": 40, "color": "#00E676"}
+    ])
+    item = view._layers[2][0]
+    assert item.rect().top() == 20 + view._cont_pages[1].y
+
+    # Voltar para modo por página limpa os itens contínuos.
+    view.set_scroll_mode("pagina")
+    assert view.scroll_mode == "pagina"
+    assert view._cont_pages == []
+    view.close()

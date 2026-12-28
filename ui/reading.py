@@ -333,6 +333,7 @@ class ReadingMixin:
         estado nem toca áudio depois disso."""
         if not self._alive:
             return
+        self._scroll_loop_dirty = False
         self.player.stop()
         # Toda navegação passa por aqui: é o lugar de reancorar a barra de tempo.
         self._publish_position()
@@ -363,6 +364,9 @@ class ReadingMixin:
         if not self.renderer:
             return
         if self.player.is_paused:
+            if getattr(self, "_scroll_loop_dirty", False):
+                self._scroll_loop_dirty = False
+                self._restart_loop()
             self.player.unpause()
             self.transport.set_playing(True)
             self._timer_running = True

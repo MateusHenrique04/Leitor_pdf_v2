@@ -184,14 +184,20 @@ class SearchMixin:
         self._jump_to_search_result(self._search_idx)
 
     def _refresh_search_layer(self):
-        """Pinta os resultados da página atual: o selecionado em laranja,
-        os demais em amarelo."""
+        """Pinta os resultados da página atual (ou das páginas visíveis no
+        modo contínuo): o selecionado em laranja, os demais em amarelo."""
+        if getattr(self.view, "scroll_mode", "pagina") == "continuo":
+            first, last = self.view.visible_page_range()
+            visible = range(max(0, first - 1), last + 2)
+        else:
+            visible = (self.current_page,)
         rects = []
         for i, r in enumerate(self._search_results):
-            if r["page"] != self.current_page:
+            if r["page"] not in visible:
                 continue
             rects.append({
                 **r["bbox"],
+                "page": r["page"],
                 "color": C["warn"] if i == self._search_idx else C["search"],
                 "opacity": 0.55,
             })

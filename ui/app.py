@@ -55,6 +55,7 @@ from config import (
     DEFAULT_HIGHLIGHT_LABEL,
     DEFAULT_PAGE_THEME,
     DEFAULT_READING_HIGHLIGHT_MODE,
+    DEFAULT_SCROLL_MODE,
     DEFAULT_SPEED,
     DEFAULT_VOICE,
     DEFAULT_VOLUME,
@@ -63,6 +64,7 @@ from config import (
     HIGHLIGHT_COLORS,
     PAGE_THEMES,
     READING_HIGHLIGHT_MODES,
+    SCROLL_MODES,
     SPEEDS,
     SUPPORTED_FILE_FILTER,
     VOICES,
@@ -190,6 +192,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_autoscroll = True if autoscroll is None else bool(autoscroll)
         fit = p.get("fit_mode")
         self._pref_fit_mode = fit if fit in FIT_MODES else DEFAULT_FIT_MODE
+        scroll = p.get("scroll_mode")
+        self._pref_scroll_mode = scroll if scroll in SCROLL_MODES else DEFAULT_SCROLL_MODE
         theme = p.get("page_theme")
         self._pref_page_theme = theme if theme in PAGE_THEMES else DEFAULT_PAGE_THEME
         self._reading_mode = bool(p.get("reading_mode"))
@@ -225,6 +229,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._state_lock = threading.Lock()
         self._autoscroll_enabled = self._pref_autoscroll
         self._follow_suppressed = False     # True logo após pular para um resultado de busca
+        self._scroll_loop_dirty = False     # True quando usuário rolou para outra página com TTS pausado
         self._pending_focus_y: float | None = None
         self._open_token = 0
         self._alive = True                  # False após o fechamento — impede callbacks órfãos
@@ -267,6 +272,11 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._volume_save.setInterval(400)
         self._volume_save.timeout.connect(
             lambda: prefs.set_value("volume", self.player.volume))
+        # Posição ao rolar no modo contínuo é gravada com debounce.
+        self._scroll_save_timer = QTimer(self)
+        self._scroll_save_timer.setSingleShot(True)
+        self._scroll_save_timer.setInterval(500)
+        self._scroll_save_timer.timeout.connect(self._save_scroll_position)
 
         # Limpeza automática do cache TTS temporário (> 30 dias / > 150 MB).
         threading.Thread(
@@ -298,7 +308,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_highlight_color(self._highlight_color_hex)
         self.search_bar = SearchBar()
         self.view = PageView()
-        self.view.restore(self._pref_zoom, self._pref_fit_mode, self._pref_page_theme)
+        self.view.restore(
+            self._pref_zoom, self._pref_fit_mode, self._pref_page_theme,
+            self._pref_scroll_mode,
+        )
         self.transport = TransportBar(
             self._autoscroll_enabled,
             self._pref_voice_name,
@@ -325,6 +338,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             self.view.zoom,
             self._pref_reading_hl_label,
             self._pref_reading_hl_mode,
+            self.view.scroll_mode,
             self,
         )
 
@@ -365,6 +379,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         ap = self.appearance_popup
         ap.page_theme_selected.connect(self._set_page_theme)
         ap.fit_mode_selected.connect(self._set_fit_mode)
+        ap.scroll_mode_selected.connect(self._set_scroll_mode)
         ap.zoom_in.connect(self.view.zoom_in)
         ap.zoom_out.connect(self.view.zoom_out)
         ap.zoom_reset.connect(self._zoom_reset)
@@ -379,6 +394,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.view.no_text.connect(lambda: self.transport.show_status(
             "Este PDF não contém texto selecionável (precisa de OCR)", True))
         self.view.page_step.connect(self._on_page_step)
+        self.view.visible_page_changed.connect(self._on_visible_page_changed)
 
         # Busca
         self.search_bar.text_changed.connect(self._do_search)
@@ -585,6 +601,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     def _show_appearance_popup(self):
         self.appearance_popup.set_page_theme(self.view.page_theme)
         self.appearance_popup.set_fit_mode(self.view.fit_mode)
+        self.appearance_popup.set_scroll_mode(self.view.scroll_mode)
         self.appearance_popup.set_zoom_text(self.view.zoom)
         self.appearance_popup.set_color_label(self._pref_reading_hl_label)
         self.appearance_popup.set_reading_highlight_mode(self._pref_reading_hl_mode)
@@ -622,6 +639,37 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         prefs.set_value("fit_mode", mode)
         self.appearance_popup.set_fit_mode(mode)
         self._on_zoom_changed(self.view.zoom)
+
+    def _set_scroll_mode(self, mode: str):
+        if mode not in SCROLL_MODES:
+            mode = DEFAULT_SCROLL_MODE
+        self._pref_scroll_mode = mode
+        self.view.set_scroll_mode(mode)
+        prefs.set_value("scroll_mode", mode)
+        self.appearance_popup.set_scroll_mode(mode)
+        if self.renderer is not None:
+            self._refresh_saved_highlights()
+            self._refresh_search_layer()
+
+    def _save_scroll_position(self):
+        if self.current_path and self.renderer:
+            lib.save_position(self.current_path, self.current_page, self.current_chunk_idx)
+            self._sync_push_soon()
+
+    def _on_visible_page_changed(self, page: int):
+        """Chamado quando o usuário rola manualmente no modo contínuo."""
+        if not self.renderer or not (0 <= page < self.total_pages):
+            return
+        self.topbar.set_page(page + 1, self.total_pages)
+        if self.player.is_paused:
+            self.current_page = page
+            self.current_chunk_idx = 0
+            self._scroll_loop_dirty = True
+            self._update_chapter_label()
+            self._publish_position()
+            self._scroll_save_timer.start()
+        self._refresh_saved_highlights()
+        self._refresh_search_layer()
 
     def _set_page_theme(self, theme: str):
         if theme not in PAGE_THEMES:
@@ -721,6 +769,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         sig_show_page e ignorado se a leitura já passou para outra página."""
         if not self.renderer or not (0 <= n < self.total_pages) or n != self.current_page:
             return
+        self._scroll_loop_dirty = False
         self._ephemeral_highlights = []
         self._word_highlights = []
         if self.current_path:

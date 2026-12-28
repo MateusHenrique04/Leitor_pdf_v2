@@ -431,13 +431,15 @@ class TranslatePopup(_RoundedPopup):
 
 
 class DictPopupMixin:
-    def _on_word_click(self, x: float, y: float, global_pos: QPoint):
+    def _on_word_click(self, x: float, y: float, global_pos: QPoint,
+                       page: int | None = None):
         """Clique (sem arrastar) numa palavra da página."""
         if not self.renderer:
             return
+        pg = self.current_page if page is None else page
         threading.Thread(
             target=self._fetch_and_show,
-            args=(self.renderer, self.current_page, x, y, global_pos),
+            args=(self.renderer, pg, x, y, global_pos),
             daemon=True,
         ).start()
 

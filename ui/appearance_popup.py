@@ -11,7 +11,12 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from config import DEFAULT_READING_HIGHLIGHT_MODE, HIGHLIGHT_COLORS, C
+from config import (
+    DEFAULT_READING_HIGHLIGHT_MODE,
+    DEFAULT_SCROLL_MODE,
+    HIGHLIGHT_COLORS,
+    C,
+)
 from ui.icons import icon
 from ui.widgets import show_popup_below
 
@@ -46,6 +51,7 @@ def _segmented_row(options: list[tuple[str, str]]) -> tuple[QFrame, dict[str, QP
 class AppearancePopup(QFrame):
     page_theme_selected = Signal(str)
     fit_mode_selected = Signal(str)
+    scroll_mode_selected = Signal(str)
     zoom_in = Signal()
     zoom_out = Signal()
     zoom_reset = Signal()
@@ -55,6 +61,7 @@ class AppearancePopup(QFrame):
     def __init__(self, page_theme: str, fit_mode: str, zoom: float,
                  color_label: str,
                  reading_highlight_mode: str = DEFAULT_READING_HIGHLIGHT_MODE,
+                 scroll_mode: str = DEFAULT_SCROLL_MODE,
                  parent=None):
         super().__init__(parent, Qt.WindowType.Popup)
         self.setObjectName("popupPanel")
@@ -85,6 +92,22 @@ class AppearancePopup(QFrame):
         for key, btn in self._fit_btns.items():
             btn.clicked.connect(lambda _=False, k=key: self.fit_mode_selected.emit(k))
         lay.addWidget(fit_frame)
+
+        # ── Modo de rolagem ──────────────────────────────
+        lay.addWidget(_section_label("ROLAGEM"))
+        scroll_frame, self._scroll_btns, _ = _segmented_row([
+            ("pagina", "Por página"),
+            ("continuo", "Contínua"),
+        ])
+        self._scroll_btns["pagina"].setToolTip("Exibe uma página por vez")
+        self._scroll_btns["continuo"].setToolTip(
+            "Rolagem vertical contínua até o fim do livro"
+        )
+        for key, btn in self._scroll_btns.items():
+            btn.clicked.connect(
+                lambda _=False, k=key: self.scroll_mode_selected.emit(k)
+            )
+        lay.addWidget(scroll_frame)
 
         # ── Zoom ─────────────────────────────────────────
         lay.addWidget(_section_label("ZOOM"))
@@ -171,6 +194,7 @@ class AppearancePopup(QFrame):
         # Estado inicial
         self.set_page_theme(page_theme)
         self.set_fit_mode(fit_mode)
+        self.set_scroll_mode(scroll_mode)
         self.set_zoom_text(zoom)
         self.set_color_label(color_label)
         self.set_reading_highlight_mode(reading_highlight_mode)
@@ -186,6 +210,11 @@ class AppearancePopup(QFrame):
 
     def set_fit_mode(self, mode: str):
         btn = self._fit_btns.get(mode)
+        if btn is not None:
+            btn.setChecked(True)
+
+    def set_scroll_mode(self, mode: str):
+        btn = self._scroll_btns.get(mode)
         if btn is not None:
             btn.setChecked(True)
 

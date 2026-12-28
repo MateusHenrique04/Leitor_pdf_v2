@@ -15,6 +15,7 @@ _DEFAULTS = {
     "volume": None,                 # 0..1; None = usa DEFAULT_VOLUME
     "zoom": None,                   # float; None = usa o padrão da UI
     "fit_mode": None,               # "coluna" | "largura" | "pagina"; None = "coluna"
+    "scroll_mode": None,            # "pagina" | "continuo"; None = "pagina"
     "page_theme": None,             # "original" | "sepia" | "escuro"; None = "original"
     "panel_sections": None,         # {titulo: aberta}; None = padrões da UI
     "reading_mode": False,          # painéis laterais escondidos

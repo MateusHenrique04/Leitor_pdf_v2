@@ -246,6 +246,12 @@ COLUMN_MAX_WIDTH_PX = 860
 FIT_MODES = ("coluna", "largura", "pagina")
 DEFAULT_FIT_MODE = "coluna"
 
+# Modos de navegação / rolagem das páginas.
+SCROLL_MODES = ("pagina", "continuo")
+DEFAULT_SCROLL_MODE = "pagina"
+# Espaço vertical (em pontos PDF) entre páginas no modo contínuo.
+PAGE_GAP_PT = 16
+
 # Temas visuais da folha do PDF (independentes do tema escuro da UI).
 PAGE_THEMES = ("original", "sepia", "escuro")
 DEFAULT_PAGE_THEME = "original"

@@ -77,10 +77,11 @@ class HighlightsMixin:
         except OSError as e:
             QMessageBox.warning(self, "Grifos antigos", str(e))
 
-    def _highlight_at(self, x: float, y: float) -> dict | None:
+    def _highlight_at(self, x: float, y: float, page: int | None = None) -> dict | None:
         if not self.current_path:
             return None
-        for h in reversed(highlights.get(self.current_path, self.current_page + 1)):
+        pg = self.current_page if page is None else page
+        for h in reversed(highlights.get(self.current_path, pg + 1)):
             if any(s["x0"] <= x <= s["x1"] and s["y0"] <= y <= s["y1"]
                    for s in h.get("spans") or [h]):
                 return h
@@ -88,16 +89,18 @@ class HighlightsMixin:
 
     def _on_page_click(self, x: float, y: float, global_pos: QPoint):
         """Clique num grifo edita; fora dele abre o dicionário."""
-        h = self._highlight_at(x, y)
+        pg = self.view.last_event_page
+        h = self._highlight_at(x, y, pg)
         if h:
-            self._open_highlight_menu(h, x, y, global_pos)
+            self._open_highlight_menu(h, x, y, global_pos, pg)
         else:
-            self._on_word_click(x, y, global_pos)
+            self._on_word_click(x, y, global_pos, pg)
 
     def _on_right_click(self, x: float, y: float):
-        h = self._highlight_at(x, y)
+        pg = self.view.last_event_page
+        h = self._highlight_at(x, y, pg)
         if h:
-            self._open_highlight_menu(h, x, y, QCursor.pos())
+            self._open_highlight_menu(h, x, y, QCursor.pos(), pg)
 
     def _highlight_text(self, page: int, h: dict) -> str:
         if h.get("text"):
@@ -106,8 +109,10 @@ class HighlightsMixin:
             return ""
         return self.renderer.text_in_rect(page - 1, h["x0"], h["y0"], h["x1"], h["y1"])
 
-    def _open_highlight_menu(self, h: dict, x: float, y: float, global_pos: QPoint):
-        path, page, hid = self.current_path, self.current_page + 1, h["id"]
+    def _open_highlight_menu(self, h: dict, x: float, y: float, global_pos: QPoint,
+                             page_idx: int | None = None):
+        pg = self.current_page if page_idx is None else page_idx
+        path, page, hid = self.current_path, pg + 1, h["id"]
         text = self._highlight_text(page, h)
         menu = QMenu(self)
         for label, color in HIGHLIGHT_COLORS.items():
@@ -121,7 +126,7 @@ class HighlightsMixin:
         menu.addAction("Editar nota…" if note else "Adicionar nota…").triggered.connect(
             lambda: self._edit_note(path, page, hid, note))
         menu.addAction("Ver definição").triggered.connect(
-            lambda: self._on_word_click(x, y, global_pos))
+            lambda: self._on_word_click(x, y, global_pos, pg))
         menu.addAction("Traduzir trecho").triggered.connect(
             lambda: self._on_translate_click(text, global_pos))
         menu.addAction("Copiar texto").triggered.connect(
@@ -129,7 +134,8 @@ class HighlightsMixin:
         menu.addSeparator()
         menu.addAction("Remover grifo").triggered.connect(
             lambda: self._remove_highlight(path, page, hid))
-        self.view.show_selection(h.get("spans") or [h])
+        self.view.show_selection(
+            [{**s, "page": pg} for s in (h.get("spans") or [h])])
         menu.aboutToHide.connect(self.view.clear_selection)
         menu.aboutToHide.connect(menu.deleteLater)
         menu.popup(global_pos)
@@ -186,20 +192,28 @@ class HighlightsMixin:
         self._follow_suppressed = True
 
     def _refresh_saved_highlights(self):
-        """Repinta na página os grifos permanentes da página atual."""
+        """Repinta na página os grifos permanentes da página atual (ou de
+        todas as páginas visíveis no modo contínuo)."""
         self._refresh_highlight_list()
         flash = getattr(self, "_pending_flash", None)
         if flash and flash[0] == self.current_page:
             self._pending_flash = None
-            self.view.flash(flash[1])
+            self.view.flash([{**s, "page": flash[0]} for s in flash[1]])
         if not self.current_path:
             self.view.set_saved_highlights([])
             return
+        if self.view.scroll_mode == "continuo":
+            first, last = self.view.visible_page_range()
+            pages = range(max(0, first - 1), min(self.total_pages, last + 2))
+        else:
+            pages = (self.current_page,)
         self.view.set_saved_highlights([
             {**span,
+             "page": p,
              "color": h.get("color", DEFAULT_HIGHLIGHT_COLOR),
              "opacity": h.get("opacity", 0.35)}
-            for h in highlights.get(self.current_path, self.current_page + 1)
+            for p in pages
+            for h in highlights.get(self.current_path, p + 1)
             for span in h.get("spans") or [h]     # sem spans = grifo antigo
         ])
 
