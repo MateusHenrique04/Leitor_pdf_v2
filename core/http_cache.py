@@ -114,6 +114,9 @@ def http_get(
                 return r.read()
             log.debug("%s respondeu HTTP %d", url, r.status)
             return None
+    except _urlerr.HTTPError as e:
+        log.debug("%s respondeu HTTP %d", url, e.code)
+        return None
     except (_urlerr.URLError, TimeoutError, OSError) as e:
         log.warning("Falha de rede ao acessar %s: %s", url, e)
         raise error_cls(str(e)) from e

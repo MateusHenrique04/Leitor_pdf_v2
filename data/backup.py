@@ -70,7 +70,11 @@ def restore_backup(src_zip: Path, file_map: dict[str, Path] | None = None) -> li
                 continue
             if info.file_size > MAX_ENTRY_BYTES:
                 raise ValueError(f"{name} é grande demais para um backup válido.")
-            data = json.loads(zf.read(info).decode("utf-8"))
+            with zf.open(info) as entry_fp:
+                raw_bytes = entry_fp.read(MAX_ENTRY_BYTES + 1)
+            if len(raw_bytes) > MAX_ENTRY_BYTES:
+                raise ValueError(f"{name} é grande demais para um backup válido.")
+            data = json.loads(raw_bytes.decode("utf-8"))
             expected = _EXPECTED_TYPES.get(name)
             if expected is not None and not isinstance(data, expected):
                 raise ValueError(f"{name} não tem o formato esperado.")
@@ -78,15 +82,16 @@ def restore_backup(src_zip: Path, file_map: dict[str, Path] | None = None) -> li
 
     # 2) Grava.
     restored: list[str] = []
-    for name, data in parsed.items():
-        if not save_json(targets[name], data):
-            raise OSError(f"Falha ao gravar {name}")
-        restored.append(name)
-
-    # 3) Descarta os caches em memória. Sem isso, a próxima alteração (virar
-    #    página, fechar o app) gravaria os dados ANTIGOS por cima do backup.
-    if restored:
-        reload_caches()
+    try:
+        for name, data in parsed.items():
+            if not save_json(targets[name], data):
+                raise OSError(f"Falha ao gravar {name}")
+            restored.append(name)
+    finally:
+        # 3) Descarta os caches em memória. Sem isso, a próxima alteração (virar
+        #    página, fechar o app) gravaria os dados ANTIGOS por cima do backup.
+        if restored:
+            reload_caches()
     return restored
 
 

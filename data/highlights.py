@@ -122,6 +122,7 @@ def reload() -> None:
     """Descarta o cache em memória sem salvá-lo (ver data/library.reload)."""
     global _cache
     _cache = None
+    _undo.clear()
 
 
 def save_to_disk() -> bool:
@@ -164,12 +165,15 @@ def add(book_path: str, page: int, x0: float, y0: float,
             return None  # Grifo idêntico já existe
 
     new_id = uuid.uuid4().hex
-    page_list.append({
+    record = {
         "id": new_id,
         "x0": x0, "y0": y0, "x1": x1, "y1": y1,
         "color": color, "opacity": opacity
-    })
-    save_to_disk()
+    }
+    page_list.append(record)
+    if not save_to_disk():
+        page_list.remove(record)
+        raise OSError("não foi possível gravar o arquivo de grifos")
     return new_id
 
 
@@ -226,26 +230,32 @@ def delete(book_path: str, page: int, highlight_id: str) -> None:
         page_list = data[book_path][str(page)]
     except KeyError:
         return
-    before = len(page_list)
+    before_list = list(page_list)
     page_list[:] = [h for h in page_list if h.get("id") != highlight_id]
-    if len(page_list) != before:
-        save_to_disk()
+    if len(page_list) != len(before_list):
+        if not save_to_disk():
+            page_list[:] = before_list
+            raise OSError("não foi possível gravar o arquivo de grifos")
 
 
 def clear_page(book_path: str, page: int) -> None:
     """Remove todos os grifos de uma página e persiste."""
     data = _load()
-    if book_path in data:
-        data[book_path].pop(str(page), None)
-        save_to_disk()
+    if book_path in data and str(page) in data[book_path]:
+        removed = data[book_path].pop(str(page))
+        if not save_to_disk():
+            data[book_path][str(page)] = removed
+            raise OSError("não foi possível gravar o arquivo de grifos")
 
 
 def clear_book(book_path: str) -> None:
     """Remove todos os grifos do livro e persiste."""
     data = _load()
     if book_path in data:
-        data.pop(book_path, None)
-        save_to_disk()
+        removed = data.pop(book_path)
+        if not save_to_disk():
+            data[book_path] = removed
+            raise OSError("não foi possível gravar o arquivo de grifos")
 
 
 def migrate_book(book_path: str, extract) -> int:

@@ -141,6 +141,7 @@ def export_anki_csv(dest_path: str | Path, *, delimiter: str = "\t") -> int:
     dest = Path(dest_path)
     entries = all_entries()
     dest.parent.mkdir(parents=True, exist_ok=True)
+    exported = 0
     with dest.open("w", encoding="utf-8", newline="") as f:
         writer = csv.writer(f, delimiter=delimiter)
         for e in entries:
@@ -152,4 +153,5 @@ def export_anki_csv(dest_path: str | Path, *, delimiter: str = "\t") -> int:
             back = f"{trans}<br><small>{ctx}</small>" if (trans and ctx) else (trans or ctx)
             tags = [t.replace(" ", "_") for t in (e.get("source_lang", ""), "lercomigo") if t]
             writer.writerow([front, back, " ".join(tags)])
-    return len(entries)
+            exported += 1
+    return exported

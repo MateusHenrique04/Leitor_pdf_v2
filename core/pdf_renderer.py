@@ -145,6 +145,8 @@ class PDFRenderer:
 
     def render_page(self, n: int) -> Image.Image:
         """Renderiza a página n (0-indexed) e retorna uma imagem PIL."""
+        if n < 0 or n >= self.total:
+            raise IndexError(f"Página fora do intervalo: {n}")
         with self._lock:
             if self._closed:
                 raise ValueError("PDFRenderer já foi fechado")
@@ -158,10 +160,11 @@ class PDFRenderer:
         # para PIL.Image não precisa do lock.
         img = Image.frombytes("RGB", (width, height), samples)
         with self._lock:
-            # Limita cache a 10 páginas para não consumir muita RAM (política LRU real)
-            if len(self._cache) >= 10:
-                self._cache.popitem(last=False)
-            self._cache[n] = img
+            if not self._closed:
+                # Limita cache a 10 páginas para não consumir muita RAM (política LRU real)
+                if len(self._cache) >= 10:
+                    self._cache.popitem(last=False)
+                self._cache[n] = img
         return img
 
     def text_for_page(self, n: int) -> str:
@@ -183,6 +186,8 @@ class PDFRenderer:
         dentro de cada bloco com espaço e separando os blocos com "\\n",
         o "\\n" passa a significar "fim de parágrafo" de verdade.
         """
+        if n < 0 or n >= self.total:
+            return ""
         with self._lock:
             if self._closed:
                 return ""
@@ -240,22 +245,26 @@ class PDFRenderer:
             if cached is not None:
                 self._words_cache.move_to_end(n)
                 return cached
-            raw = self._doc[n].get_text("words")
+            page = self._doc[n]
+            rot = page.rotation_matrix if page.rotation else None
+            raw = page.get_text("words")
 
         # (x0, y0, x1, y1, palavra, bloco, linha, n_palavra) — a ordem de
         # leitura é a de (bloco, linha, palavra), não a da lista crua.
         ordered = sorted(raw, key=lambda w: (int(w[5]), int(w[6]), int(w[7])))
-        words = [
-            (normalize_word(w[4]),
-             {"x0": w[0], "y0": w[1], "x1": w[2], "y1": w[3]})
-            for w in ordered
-            if normalize_word(w[4])
-        ]
+        words = []
+        for w in ordered:
+            norm = normalize_word(w[4])
+            if not norm:
+                continue
+            r = fitz.Rect(w[:4]) * rot if rot is not None else fitz.Rect(w[:4])
+            words.append((norm, {"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1}))
 
         with self._lock:
-            if len(self._words_cache) >= 6:
-                self._words_cache.popitem(last=False)
-            self._words_cache[n] = words
+            if not self._closed:
+                if len(self._words_cache) >= 6:
+                    self._words_cache.popitem(last=False)
+                self._words_cache[n] = words
         return words
 
     def search_text(self, n: int, text: str) -> list[dict]:
@@ -449,8 +458,11 @@ class PDFRenderer:
         with self._lock:
             if self._closed:
                 return ""
+            page = self._doc[n]
             rect = fitz.Rect(x0, y0, x1, y1)
-            text = self._doc[n].get_text("text", clip=rect)
+            if page.rotation:
+                rect = rect * page.derotation_matrix
+            text = page.get_text("text", clip=rect)
         return " ".join(text.split())
 
     def _words_for_selection(self, n: int) -> list:
@@ -512,11 +524,13 @@ class PDFRenderer:
         with self._lock:
             if self._closed:
                 return None
-            words = self._doc[n].get_text("words")
-        for w in words:
-            x0, y0, x1, y1, word = w[0], w[1], w[2], w[3], w[4]
-            if x0 <= pdf_x <= x1 and y0 <= pdf_y <= y1:
-                return re.sub(r"[^\w\-']", "", word).strip() or None
+            page = self._doc[n]
+            rot = page.rotation_matrix if page.rotation else None
+            raw_words = page.get_text("words")
+        for w in raw_words:
+            r = fitz.Rect(w[:4]) * rot if rot is not None else fitz.Rect(w[:4])
+            if r.x0 <= pdf_x <= r.x1 and r.y0 <= pdf_y <= r.y1:
+                return re.sub(r"[^\w\-']", "", w[4]).strip() or None
         return None
 
     def page_size(self, n: int) -> tuple[float, float]:
@@ -524,6 +538,8 @@ class PDFRenderer:
         É o sistema de coordenadas de word_rects/search_text/grifos, e por
         isso a UI usa pontos como unidade da cena — zoom e resolução viram
         só uma escala, sem converter nada."""
+        if n < 0 or n >= self.total:
+            return (612.0, 792.0)
         cached = self._page_sizes.get(n)      # leitura sem lock: um render longo
         if cached is not None:                # em andamento não pode travar a UI
             return cached
@@ -544,6 +560,8 @@ class PDFRenderer:
         o texto sai nítido em qualquer zoom, em vez de uma imagem fixa em
         100 DPI esticada. Resultados pequenos ficam num cache LRU curto.
         """
+        if n < 0 or n >= self.total:
+            raise IndexError(f"Página fora do intervalo: {n}")
         key = (n, round(scale, 2))
         with self._lock:
             if self._closed:

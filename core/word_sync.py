@@ -145,8 +145,10 @@ def _word_bboxes_by_chars(page_words, timings, cursor):
 
     # Posição (em caracteres) do cursor de palavras.
     cursor = max(0, min(cursor, len(page_norms)))
-    cur_char = page_owner.index(cursor) if cursor < len(page_norms) and page_norms[cursor] \
-        else (len(page_str) if cursor >= len(page_norms) else 0)
+    c = cursor
+    while c < len(page_norms) and not page_norms[c]:
+        c += 1
+    cur_char = page_owner.index(c) if c < len(page_norms) else len(page_str)
 
     # Âncora: o começo do trecho falado, a partir do cursor e, se não
     # achar, desde o início da página (o usuário pode ter voltado).

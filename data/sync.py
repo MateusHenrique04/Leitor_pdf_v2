@@ -78,30 +78,35 @@ class SyncService:
             self._persist()
 
     def _persist(self):
-        payload: dict[str, str | None] = {"device_id": self.device_id}
-        if self._refresh_token:
-            protected = protect_secret(self._refresh_token)
-            if protected is not None:
-                payload["refresh_token_dpapi"] = protected
-            else:
-                payload["refresh_token"] = self._refresh_token
         with self._session_lock:
+            payload: dict[str, str | None] = {"device_id": self.device_id}
+            if self._refresh_token:
+                protected = protect_secret(self._refresh_token)
+                if protected is not None:
+                    payload["refresh_token_dpapi"] = protected
+                else:
+                    payload["refresh_token"] = self._refresh_token
             ok = save_json(_SESSION_FILE, payload)
             if not ok:
                 log.warning("Sessão de sincronização não pôde ser salva.")
 
     @property
     def has_session(self) -> bool:
-        return bool(self._refresh_token)
+        with self._session_lock:
+            return bool(self._refresh_token)
 
     def login(self, email: str, senha: str):
         self._fb.sign_in(email, senha)
-        self._refresh_token = self._fb.refresh_token
+        with self._session_lock:
+            self._refresh_token = self._fb.refresh_token
         self._persist()
 
     def restore(self):
-        self._fb.restore(self._refresh_token)
-        self._refresh_token = self._fb.refresh_token
+        with self._session_lock:
+            token = self._refresh_token
+        self._fb.restore(token)
+        with self._session_lock:
+            self._refresh_token = self._fb.refresh_token
         self._persist()
 
     def _key_for(self, path: str) -> str:

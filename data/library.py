@@ -20,7 +20,8 @@ def _load() -> dict:
     global _cache
     with _lock:
         if _cache is None:
-            _cache = load_json(LIBRARY_FILE, {})
+            raw = load_json(LIBRARY_FILE, {})
+            _cache = raw if isinstance(raw, dict) else {}
         return _cache
 
 

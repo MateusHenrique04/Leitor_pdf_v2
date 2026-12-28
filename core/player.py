@@ -29,13 +29,14 @@ class Player:
     @volume.setter
     def volume(self, v: float):
         self._volume = max(0.0, min(1.0, v))
-        pygame.mixer.music.set_volume(self._volume)
+        if pygame.mixer.get_init():
+            pygame.mixer.music.set_volume(self._volume)
 
     def play(self, data: bytes):
         """Carrega e toca bytes MP3 da memória. Áudio vazio/corrompido é
         ignorado com um log em vez de derrubar o loop de leitura."""
-        if not data:
-            log.debug("Player.play chamado com áudio vazio — ignorando.")
+        if not data or not pygame.mixer.get_init():
+            log.debug("Player.play ignorado (áudio vazio ou mixer não inicializado).")
             return
         self._offset_seconds = 0.0
         try:
@@ -54,11 +55,13 @@ class Player:
         # dobrava a posição reportada a cada pausa (bug verificado com
         # tests/test_player.py). _offset_seconds só precisa ser zerado em
         # play().
-        pygame.mixer.music.pause()
+        if pygame.mixer.get_init():
+            pygame.mixer.music.pause()
         self._paused = True
 
     def unpause(self):
-        pygame.mixer.music.unpause()
+        if pygame.mixer.get_init():
+            pygame.mixer.music.unpause()
         self._paused = False
 
     def get_pos(self) -> float:
@@ -71,9 +74,12 @@ class Player:
         return self._offset_seconds + raw_ms / 1000.0
 
     def stop(self):
-        pygame.mixer.music.stop()
+        if pygame.mixer.get_init():
+            pygame.mixer.music.stop()
 
     def is_busy(self) -> bool:
+        if not pygame.mixer.get_init():
+            return False
         return pygame.mixer.music.get_busy()
 
     def quit(self):

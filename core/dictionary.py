@@ -332,21 +332,25 @@ def _lookup_free_dict(word: str, lang: str) -> dict | None:
     if not isinstance(data, list) or not data:
         return None
 
-    entry    = data[0]
+    entry = data[0]
+    if not isinstance(entry, dict):
+        return None
     phonetic = entry.get("phonetic") or ""
     if not phonetic:
-        for p in entry.get("phonetics", []):
-            if p.get("text"):
+        for p in entry.get("phonetics", []) or []:
+            if isinstance(p, dict) and p.get("text"):
                 phonetic = p["text"]
                 break
 
     meanings = []
-    for m in entry.get("meanings", []):
+    for m in entry.get("meanings", []) or []:
+        if not isinstance(m, dict):
+            continue
         pos  = m.get("partOfSpeech", "")
         defs = [
             d["definition"]
-            for d in m.get("definitions", [])[:3]
-            if d.get("definition")
+            for d in (m.get("definitions", []) or [])[:3]
+            if isinstance(d, dict) and d.get("definition")
         ]
         if defs:
             meanings.append({"part_of_speech": pos, "definitions": defs})

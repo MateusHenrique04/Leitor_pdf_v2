@@ -186,13 +186,14 @@ def delete_book_offline_audio(
         except OSError as e:
             log.warning("Não foi possível atualizar manifesto offline: %s", e)
 
-    removed = 0
-    freed = 0
-    for key in to_remove:
-        did_remove, freed_bytes = _remove_pair(target_dir, key)
-        if did_remove:
-            removed += 1
-            freed += freed_bytes
+        removed = 0
+        freed = 0
+        with tts_cache._lock:
+            for key in to_remove:
+                did_remove, freed_bytes = _remove_pair(target_dir, key)
+                if did_remove:
+                    removed += 1
+                    freed += freed_bytes
     return removed, freed
 
 
@@ -227,14 +228,15 @@ def clear_orphan_offline_audio(*, cache_dir: Path | None = None) -> tuple[int, i
         indexed_keys: set[str] = set()
         for entry in books.values():
             indexed_keys.update(k for k in (entry.get("keys") or []) if isinstance(k, str))
-    orphan_keys = [mp3.stem for mp3 in target_dir.glob("*.mp3") if mp3.stem not in indexed_keys]
-    removed = 0
-    freed = 0
-    for key in orphan_keys:
-        did_remove, freed_bytes = _remove_pair(target_dir, key)
-        if did_remove:
-            removed += 1
-            freed += freed_bytes
+        with tts_cache._lock:
+            orphan_keys = [mp3.stem for mp3 in target_dir.glob("*.mp3") if mp3.stem not in indexed_keys]
+            removed = 0
+            freed = 0
+            for key in orphan_keys:
+                did_remove, freed_bytes = _remove_pair(target_dir, key)
+                if did_remove:
+                    removed += 1
+                    freed += freed_bytes
     return removed, freed
 
 
@@ -278,7 +280,7 @@ async def download_book_audio_async(
         if cancel_event is not None and cancel_event.is_set():
             return
         key = tts_cache.cache_key(text, voice, speed_pct)
-        if tts_cache.has_cached(text, voice, speed_pct, cache_dir=target_dir):
+        if await asyncio.to_thread(tts_cache.has_cached, text, voice, speed_pct, cache_dir=target_dir):
             async with progress_lock:
                 saved_keys.add(key)
                 done += 1
@@ -293,7 +295,8 @@ async def download_book_audio_async(
                 log.warning("Offline TTS falhou num trecho: %s", e)
                 audio, timings = b"", []
             if audio:
-                tts_cache.put(
+                await asyncio.to_thread(
+                    tts_cache.put,
                     text,
                     voice,
                     speed_pct,
@@ -306,14 +309,15 @@ async def download_book_audio_async(
                 async with progress_lock:
                     saved_keys.add(key)
             else:
-                failed += 1
+                async with progress_lock:
+                    failed += 1
             async with progress_lock:
                 done += 1
                 await _report()
 
     await asyncio.gather(*(_fetch_one(c) for c in chunks))
     if book_path and saved_keys:
-        _record_book_manifest(target_dir, book_path, book_name, saved_keys, voice, speed_pct)
+        await asyncio.to_thread(_record_book_manifest, target_dir, book_path, book_name, saved_keys, voice, speed_pct)
     return done, total, failed
 
 

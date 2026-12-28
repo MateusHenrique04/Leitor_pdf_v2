@@ -18,7 +18,8 @@ def _load() -> list:
     global _cache
     with _lock:
         if _cache is None:
-            _cache = load_json(HISTORY_FILE, [])
+            raw = load_json(HISTORY_FILE, [])
+            _cache = raw if isinstance(raw, list) else []
         return _cache
 
 

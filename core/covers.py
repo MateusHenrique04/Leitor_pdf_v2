@@ -10,6 +10,7 @@ import hashlib
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 
 import pymupdf as fitz
@@ -142,8 +143,12 @@ def _meta_path(covers_dir: Path | None = None) -> Path:
     return (covers_dir or COVERS_DIR) / _META_FILE
 
 
+_meta_lock = threading.Lock()
+
+
 def get_cover_meta(path: str, covers_dir: Path | None = None) -> dict:
-    data = load_json(_meta_path(covers_dir), {})
+    with _meta_lock:
+        data = load_json(_meta_path(covers_dir), {})
     entry = data.get(path) if isinstance(data, dict) else None
     return dict(entry) if isinstance(entry, dict) else {}
 
@@ -152,23 +157,25 @@ def set_cover_meta(path: str, *, mode: str | None = None, source: str | None = N
                    covers_dir: Path | None = None) -> None:
     p = _meta_path(covers_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
-    data = load_json(p, {})
-    if not isinstance(data, dict):
-        data = {}
-    entry = dict(data.get(path) or {})
-    if mode is not None:
-        entry["mode"] = mode
-    if source is not None:
-        entry["source"] = source
-    data[path] = entry
-    save_json(p, data)
+    with _meta_lock:
+        data = load_json(p, {})
+        if not isinstance(data, dict):
+            data = {}
+        entry = dict(data.get(path) or {})
+        if mode is not None:
+            entry["mode"] = mode
+        if source is not None:
+            entry["source"] = source
+        data[path] = entry
+        save_json(p, data)
 
 
 def remove_cover_meta(path: str, covers_dir: Path | None = None) -> None:
     p = _meta_path(covers_dir)
-    if not p.exists():
-        return
-    data = load_json(p, {})
-    if isinstance(data, dict) and path in data:
-        data.pop(path, None)
-        save_json(p, data)
+    with _meta_lock:
+        if not p.exists():
+            return
+        data = load_json(p, {})
+        if isinstance(data, dict) and path in data:
+            data.pop(path, None)
+            save_json(p, data)
