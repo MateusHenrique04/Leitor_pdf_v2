@@ -11,12 +11,16 @@ log = logging.getLogger(__name__)
 
 class Player:
     def __init__(self):
-        pygame.mixer.pre_init(44100, -16, 2, 512)
-        pygame.mixer.init()
-        self._volume  = 0.7
-        self._paused  = True
+        self._volume = 0.7
+        self._paused = True
         self._offset_seconds: float = 0.0   # acumula tempo antes de pausas
-        pygame.mixer.music.set_volume(self._volume)
+        try:
+            pygame.mixer.pre_init(44100, -16, 2, 512)
+            pygame.mixer.init()
+            if pygame.mixer.get_init():
+                pygame.mixer.music.set_volume(self._volume)
+        except Exception as e:
+            log.warning("Falha ao inicializar mixer de áudio: %s", e)
 
     @property
     def is_paused(self) -> bool:

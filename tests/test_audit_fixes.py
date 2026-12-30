@@ -119,6 +119,25 @@ def test_player_guards_uninitialized_mixer():
     assert p.get_pos() == 0.0
 
 
+def test_player_handles_missing_audio_device(monkeypatch):
+    import pygame
+
+    def _fail_init(*_args, **_kwargs):
+        raise pygame.error("WASAPI can't find requested audio endpoint")
+
+    monkeypatch.setattr(pygame.mixer, "init", _fail_init)
+    monkeypatch.setattr(pygame.mixer, "get_init", lambda: None)
+
+    p = Player()
+    p.volume = 0.5
+    p.play(b"fake")
+    p.pause()
+    p.unpause()
+    p.stop()
+    assert p.is_busy() is False
+    assert p.get_pos() == 0.0
+
+
 # ── core/duration.py ────────────────────────────────────────────────────────
 
 def test_duration_handles_non_finite_and_minus_100_speed():
