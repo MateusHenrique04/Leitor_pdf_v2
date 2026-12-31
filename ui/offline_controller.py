@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import threading
 
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QMessageBox
 
 from core.offline_audio import (
@@ -19,24 +20,30 @@ from ui.offline_dialog import OfflineBooksDialog, format_size_mb
 from ui.widgets import ask_yes_no
 
 
-class OfflineController:
+class OfflineController(QObject):
     """Controlador de fluxo offline para a janela principal `App`."""
 
+    _sig_chunks_ready = Signal(str, list)
+
     def __init__(self, app):
+        super().__init__(app)
         self._app = app
         self._cancel: threading.Event | None = None
+        self._preparing = False
+        self._sig_chunks_ready.connect(self._on_chunks_ready)
 
     @property
     def is_downloading(self) -> bool:
         return self._cancel is not None
 
     def cancel_if_running(self) -> None:
+        self._preparing = False
         if self._cancel is not None:
             self._cancel.set()
 
     def download_book(self) -> None:
         app = self._app
-        if self._cancel is not None:
+        if self._cancel is not None or self._preparing:
             app.transport.show_status("Já existe um download offline em andamento.", False)
             return
         if not app.renderer or not app.current_path:
@@ -46,7 +53,29 @@ class OfflineController:
                 "Abra um livro primeiro para baixar o áudio dele para uso offline.",
             )
             return
-        chunks = collect_book_chunks(app.renderer)
+
+        self._preparing = True
+        renderer = app.renderer
+        book_path = app.current_path
+        app.transport.show_status("Preparando trechos do livro para download offline…", False)
+
+        def _collect():
+            try:
+                chunks = collect_book_chunks(renderer)
+            except Exception:
+                chunks = []
+            if app._alive:
+                self._sig_chunks_ready.emit(book_path, chunks)
+
+        threading.Thread(target=_collect, name="offline-prep", daemon=True).start()
+
+    def _on_chunks_ready(self, book_path: str, chunks: list) -> None:
+        app = self._app
+        if not self._preparing:
+            return
+        self._preparing = False
+        if book_path != app.current_path or not app.renderer:
+            return
         if not chunks:
             QMessageBox.information(
                 app,
@@ -63,6 +92,7 @@ class OfflineController:
             "Você pode continuar lendo normalmente enquanto o download acontece. "
             "Para cancelar, abra o menu ⋯ → Cancelar download offline.",
         ):
+            app.transport.show_status("Download offline cancelado.", False)
             return
 
         cancel_event = threading.Event()
@@ -72,7 +102,6 @@ class OfflineController:
 
         voice = app._voice
         speed = app._speed
-        book_path = app.current_path
         book_name = os.path.basename(book_path)
 
         def _worker():

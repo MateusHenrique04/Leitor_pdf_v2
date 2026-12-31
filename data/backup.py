@@ -22,6 +22,7 @@ from config import (
     HISTORY_FILE,
     LIBRARY_FILE,
     PREFS_FILE,
+    PRONUNCIATION_FILE,
     VOCABULARY_FILE,
 )
 from data._jsonio import save_json
@@ -33,6 +34,7 @@ BACKUP_FILES = {
     "prefs.json": PREFS_FILE,
     "vocabulary.json": VOCABULARY_FILE,
     "bookmarks.json": BOOKMARKS_FILE,
+    "pronunciation.json": PRONUNCIATION_FILE,
 }
 
 # Formato raiz esperado de cada arquivo e tamanho máximo descompactado
@@ -44,6 +46,7 @@ _EXPECTED_TYPES = {
     "prefs.json": dict,
     "vocabulary.json": list,
     "bookmarks.json": dict,
+    "pronunciation.json": list,
 }
 MAX_ENTRY_BYTES = 50 * 1024 * 1024
 
@@ -106,11 +109,13 @@ def restore_backup(src_zip: Path, file_map: dict[str, Path] | None = None) -> li
 
 def reload_caches() -> None:
     """Faz os módulos de dados relerem o disco na próxima consulta."""
+    import data.bookmarks as bookmarks
     import data.highlights as highlights
     import data.history as history
     import data.library as library
     import data.prefs as prefs
+    import data.pronunciation as pronunciation
     import data.vocabulary as vocabulary
 
-    for mod in (library, highlights, history, prefs, vocabulary):
+    for mod in (library, highlights, history, prefs, vocabulary, bookmarks, pronunciation):
         mod.reload()

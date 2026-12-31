@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import os
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -29,6 +30,7 @@ from config import (
     TTS_CACHE_MAX_AGE_DAYS,
     TTS_CACHE_MAX_BYTES,
 )
+from data._jsonio import _replace_with_retry
 
 log = logging.getLogger(__name__)
 
@@ -133,14 +135,22 @@ def put(
     key = cache_key(text, voice, speed_pct)
     mp3_path, meta_path = _paths(key, base)
     with _lock:
+        mp3_tmp: Path | None = None
+        meta_tmp: Path | None = None
         try:
             base.mkdir(parents=True, exist_ok=True)
-            mp3_tmp = mp3_path.with_suffix(".mp3.tmp")
-            meta_tmp = meta_path.with_suffix(".json.tmp")
-            mp3_tmp.write_bytes(audio)
-            meta_tmp.write_text(json.dumps(timings, ensure_ascii=False), encoding="utf-8")
-            mp3_tmp.replace(mp3_path)
-            meta_tmp.replace(meta_path)
+            fd_mp3, mp3_name = tempfile.mkstemp(dir=str(base), prefix=f".{key[:8]}.", suffix=".mp3.tmp")
+            mp3_tmp = Path(mp3_name)
+            with os.fdopen(fd_mp3, "wb") as f:
+                f.write(audio)
+            fd_meta, meta_name = tempfile.mkstemp(dir=str(base), prefix=f".{key[:8]}.", suffix=".json.tmp")
+            meta_tmp = Path(meta_name)
+            with os.fdopen(fd_meta, "w", encoding="utf-8") as f:
+                f.write(json.dumps(timings, ensure_ascii=False))
+            _replace_with_retry(mp3_tmp, mp3_path)
+            mp3_tmp = None
+            _replace_with_retry(meta_tmp, meta_path)
+            meta_tmp = None
 
             if limit > 0 or age_days > 0:
                 now_mono = time.monotonic()
@@ -156,6 +166,13 @@ def put(
                     _prune(base, limit, age_days)
         except OSError as e:
             log.debug("Não foi possível gravar no cache TTS: %s", e)
+        finally:
+            for leftover in (mp3_tmp, meta_tmp):
+                if leftover is not None:
+                    try:
+                        leftover.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
 
 def prune_expired(
@@ -166,7 +183,8 @@ def prune_expired(
 ) -> int:
     """Remove pares expirados (> `max_age_days`) e excedentes (> `max_bytes`).
 
-    Retorna a quantidade de pares removidos.
+    Varre o disco fora de `_lock` para nunca bloquear `get()`/`put()` quando
+    o cache possui milhares de arquivos.
     """
     global _puts_since_prune, _last_prune_ts
     base = Path(cache_dir) if cache_dir is not None else Path(TTS_CACHE_DIR)
@@ -174,8 +192,8 @@ def prune_expired(
         return 0
     limit = TTS_CACHE_MAX_BYTES if max_bytes is None else max_bytes
     age_days = TTS_CACHE_MAX_AGE_DAYS if max_age_days is None else max_age_days
+    removed = _prune(base, limit, age_days)
     with _lock:
-        removed = _prune(base, limit, age_days)
         _puts_since_prune = 0
         _last_prune_ts = time.monotonic()
     if removed:

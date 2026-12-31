@@ -86,8 +86,34 @@ if sys.platform == "win32":
         finally:
             _kernel32.LocalFree(out_blob.pbData)
 else:
+    _KEYRING_SERVICE = "LerComigo"
+    _KEYRING_PREFIX = "keyring:"
+
     def protect_secret(value: str) -> str | None:
-        return None
+        """Em Linux/macOS tenta guardar o segredo no cofre do sistema via `keyring`
+        (dependência opcional). Retorna um marcador `keyring:<chave>` ou None."""
+        if not value:
+            return None
+        try:
+            import hashlib
+
+            import keyring
+
+            key = hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
+            keyring.set_password(_KEYRING_SERVICE, key, value)
+            return f"{_KEYRING_PREFIX}{key}"
+        except Exception:
+            return None
 
     def unprotect_secret(encoded: str) -> str | None:
-        return None
+        if not encoded or not encoded.startswith(_KEYRING_PREFIX):
+            return None
+        key = encoded[len(_KEYRING_PREFIX):]
+        if not key:
+            return None
+        try:
+            import keyring
+
+            return keyring.get_password(_KEYRING_SERVICE, key)
+        except Exception:
+            return None

@@ -22,6 +22,7 @@ from pathlib import Path
 from config import OFFLINE_AUDIO_DIR
 from core import tts, tts_cache
 from core.text import build_chunks
+from data._jsonio import save_json
 
 log = logging.getLogger(__name__)
 
@@ -50,10 +51,8 @@ def _load_manifest(cache_dir: Path) -> dict[str, dict]:
 def _save_manifest(cache_dir: Path, books: dict[str, dict]) -> None:
     cache_dir.mkdir(parents=True, exist_ok=True)
     path = _manifest_path(cache_dir)
-    tmp = path.with_suffix(".json.tmp")
-    payload = json.dumps({"books": books}, ensure_ascii=False, indent=2)
-    tmp.write_text(payload, encoding="utf-8")
-    tmp.replace(path)
+    if not save_json(path, {"books": books}):
+        raise OSError(f"Falha ao gravar manifesto em {path}")
 
 
 def _pair_size(cache_dir: Path, key: str) -> int:
@@ -264,58 +263,76 @@ async def download_book_audio_async(
     if total == 0:
         return 0, 0, 0
 
-    speak_impl = synth_fn if synth_fn is not None else tts.speak
-    sem = asyncio.Semaphore(max(1, concurrency))
     done = 0
     failed = 0
     saved_keys: set[str] = set()
     progress_lock = asyncio.Lock()
+    queue: asyncio.Queue[str] = asyncio.Queue()
+    for c in chunks:
+        queue.put_nowait(c)
 
     async def _report():
         if on_progress is not None:
             on_progress(done, total, failed)
 
-    async def _fetch_one(text: str):
+    async def _worker():
         nonlocal done, failed
-        if cancel_event is not None and cancel_event.is_set():
-            return
-        key = tts_cache.cache_key(text, voice, speed_pct)
-        if await asyncio.to_thread(tts_cache.has_cached, text, voice, speed_pct, cache_dir=target_dir):
-            async with progress_lock:
-                saved_keys.add(key)
-                done += 1
-                await _report()
-            return
-        async with sem:
+        while True:
             if cancel_event is not None and cancel_event.is_set():
                 return
             try:
-                audio, timings = await speak_impl(text, voice, speed_pct)
-            except Exception as e:
-                log.warning("Offline TTS falhou num trecho: %s", e)
-                audio, timings = b"", []
-            if audio:
-                await asyncio.to_thread(
-                    tts_cache.put,
-                    text,
-                    voice,
-                    speed_pct,
-                    audio,
-                    timings,
-                    cache_dir=target_dir,
-                    max_bytes=0,    # sem descarte LRU para livros offline
-                    max_age_days=0, # sem expiração automática por idade
-                )
+                text = queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+            try:
+                key = tts_cache.cache_key(text, voice, speed_pct)
+                if await asyncio.to_thread(
+                    tts_cache.has_cached, text, voice, speed_pct, cache_dir=target_dir
+                ):
+                    async with progress_lock:
+                        saved_keys.add(key)
+                        done += 1
+                        await _report()
+                    continue
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                try:
+                    if synth_fn is not None:
+                        audio, timings = await synth_fn(text, voice, speed_pct)
+                    else:
+                        # Evita duplicar 100% do áudio no cache LRU temporário:
+                        # o destino oficial aqui é `OFFLINE_AUDIO_DIR`.
+                        audio, timings = await tts.speak(
+                            text, voice, speed_pct, write_cache=False
+                        )
+                except Exception as e:
+                    log.warning("Offline TTS falhou num trecho: %s", e)
+                    audio, timings = b"", []
+                if audio:
+                    await asyncio.to_thread(
+                        tts_cache.put,
+                        text,
+                        voice,
+                        speed_pct,
+                        audio,
+                        timings,
+                        cache_dir=target_dir,
+                        max_bytes=0,    # sem descarte LRU para livros offline
+                        max_age_days=0, # sem expiração automática por idade
+                    )
+                    async with progress_lock:
+                        saved_keys.add(key)
+                else:
+                    async with progress_lock:
+                        failed += 1
                 async with progress_lock:
-                    saved_keys.add(key)
-            else:
-                async with progress_lock:
-                    failed += 1
-            async with progress_lock:
-                done += 1
-                await _report()
+                    done += 1
+                    await _report()
+            finally:
+                queue.task_done()
 
-    await asyncio.gather(*(_fetch_one(c) for c in chunks))
+    worker_count = min(max(1, concurrency), total)
+    await asyncio.gather(*(_worker() for _ in range(worker_count)))
     if book_path and saved_keys:
         await asyncio.to_thread(_record_book_manifest, target_dir, book_path, book_name, saved_keys, voice, speed_pct)
     return done, total, failed
