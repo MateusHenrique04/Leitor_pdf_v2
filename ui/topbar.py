@@ -298,7 +298,7 @@ class TopBar(QFrame):
 
         # Áudio & TTS avançado
         tts_menu = menu.addMenu("Áudio e narração")
-        tts_menu.addAction("Pronúncias personalizadas…").triggered.connect(
+        tts_menu.addAction("Pronúncias e textos ignorados…").triggered.connect(
             self.pronunciation_requested
         )
         tts_menu.addSeparator()

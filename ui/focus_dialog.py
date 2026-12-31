@@ -1,15 +1,18 @@
 """ui/focus_dialog.py — Modo Foco: diálogo de duração e a lógica do contador."""
 from __future__ import annotations
 
+import sys
 import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QMessageBox,
     QPushButton,
     QSpinBox,
     QVBoxLayout,
@@ -50,8 +53,8 @@ class FocusDialog(QDialog):
         title = QLabel("Modo foco")
         title.setObjectName("dialogTitle")
         body.addWidget(title)
-        info = QLabel("Durante o foco você não poderá trocar de livro nem "
-                      "sair do app sem confirmar.")
+        info = QLabel("Durante o foco você não poderá trocar de livro, "
+                      "mudar de aplicativo nem sair do app sem confirmar.")
         info.setObjectName("muted")
         info.setWordWrap(True)
         body.addWidget(info)
@@ -116,9 +119,90 @@ class FocusMixin:
         self._focus_active = False
         self._focus_end_ts = 0.0
         self._focus_seq = 0
+        self._focus_prompt_open = False
+        self._focus_app_conn = False
         self._focus_timer = QTimer(self)
         self._focus_timer.setInterval(1000)
         self._focus_timer.timeout.connect(self._focus_tick)
+        app = QApplication.instance()
+        if app is not None:
+            app.applicationStateChanged.connect(self._on_focus_app_state_changed)
+            self._focus_app_conn = True
+
+    def _focus_cleanup(self):
+        if getattr(self, "_focus_app_conn", False):
+            app = QApplication.instance()
+            if app is not None:
+                try:
+                    app.applicationStateChanged.disconnect(self._on_focus_app_state_changed)
+                except (RuntimeError, TypeError):
+                    pass
+            self._focus_app_conn = False
+
+    def _on_focus_app_state_changed(self, state):
+        if not getattr(self, "_alive", True) or not self._focus_active or self._focus_prompt_open:
+            return
+        if state != Qt.ApplicationState.ApplicationActive:
+            QTimer.singleShot(80, self, self._confirm_leave_focus_app)
+
+    def _bring_to_front_for_focus(self):
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        QApplication.alert(self, 0)
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                hwnd = int(self.winId())
+                user32 = ctypes.windll.user32
+                if self.isMinimized():
+                    user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+
+    def _ask_focus_leave(self) -> bool:
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            "Modo Foco ativo",
+            f"Você tentou sair do Ler Comigo durante o Modo Foco "
+            f"({_fmt_remaining(self._focus_remaining())} restante).\n\n"
+            "Deseja encerrar o modo foco para mudar de aplicativo?",
+            QMessageBox.StandardButton.NoButton,
+            self,
+        )
+        box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        stay = box.addButton("Voltar para a leitura", QMessageBox.ButtonRole.RejectRole)
+        leave = box.addButton("Encerrar foco e sair", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(stay)
+        box.raise_()
+        box.activateWindow()
+        box.exec()
+        return box.clickedButton() is leave
+
+    def _confirm_leave_focus_app(self):
+        if not getattr(self, "_alive", True) or not self._focus_active or self._focus_prompt_open:
+            return
+        app = QApplication.instance()
+        if app is not None and app.applicationState() == Qt.ApplicationState.ApplicationActive:
+            return
+        self._focus_prompt_open = True
+        try:
+            self._bring_to_front_for_focus()
+            if self._ask_focus_leave():
+                self._focus_cancel()
+            else:
+                self._bring_to_front_for_focus()
+                self._focus_blocked_feedback()
+        finally:
+            if self._focus_active and getattr(self, "_alive", True):
+                QTimer.singleShot(250, self, self._clear_focus_prompt)
+            else:
+                self._focus_prompt_open = False
+
+    def _clear_focus_prompt(self):
+        self._focus_prompt_open = False
 
     def _focus_remaining(self) -> int:
         return max(0, int(self._focus_end_ts - time.time()))

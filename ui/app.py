@@ -1256,14 +1256,20 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def closeEvent(self, event):
         if self._focus_active:
-            if not ask_yes_no(
-                self, "Modo Foco ativo",
-                f"O modo foco ainda tem {self._focus_remaining() // 60}min "
-                f"{self._focus_remaining() % 60:02d}s restante.\n\n"
-                "Deseja sair mesmo assim?"):
+            self._focus_prompt_open = True
+            try:
+                confirmed = ask_yes_no(
+                    self, "Modo Foco ativo",
+                    f"O modo foco ainda tem {self._focus_remaining() // 60}min "
+                    f"{self._focus_remaining() % 60:02d}s restante.\n\n"
+                    "Deseja sair mesmo assim?")
+            finally:
+                self._focus_prompt_open = False
+            if not confirmed:
                 event.ignore()
                 return
         self._alive = False
+        self._focus_cleanup()
         self._offline.cancel_if_running()
         self._stop_read_loop()
         self._save_session()

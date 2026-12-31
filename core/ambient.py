@@ -26,46 +26,92 @@ AMBIENT_SOUNDS: dict[str, str] = {
 }
 
 _SAMPLE_RATE = 22050
-_DURATION_S = 3.0
+_DURATION_S = 15.0
+_CROSSFADE_S = 1.0
 
 
 def _synthesize_wav(kind: str) -> bytes:
-    """Sintetiza um loop WAV mono 16-bit de ~3 segundos com crossfade suave nas pontas."""
+    """Sintetiza um loop WAV mono 16-bit contínuo (~15 s) com crossfade de
+    potência constante (overlap-add) para repetir sem silêncio, queda de volume
+    ou clique entre o fim e o recomeço."""
+    if kind not in ("chuva", "marrom", "lareira"):
+        return b""
+
     n = int(_SAMPLE_RATE * _DURATION_S)
+    fade = min(int(_SAMPLE_RATE * _CROSSFADE_S), n // 4)
+    total = n + fade
+    warmup = int(_SAMPLE_RATE * 0.2)
     rng = random.Random(42 if kind == "chuva" else (7 if kind == "marrom" else 99))
-    samples = [0.0] * n
+    uniform = rng.uniform
+    samples = [0.0] * total
 
     if kind == "marrom":
         acc = 0.0
-        for i in range(n):
-            acc = max(-1.0, min(1.0, acc + rng.uniform(-0.08, 0.08)))
+        for _ in range(warmup):
+            acc += uniform(-0.08, 0.08)
+            if acc > 1.0:
+                acc = 1.0
+            elif acc < -1.0:
+                acc = -1.0
+            acc *= 0.992
+        for i in range(total):
+            acc += uniform(-0.08, 0.08)
+            if acc > 1.0:
+                acc = 1.0
+            elif acc < -1.0:
+                acc = -1.0
             acc *= 0.992
             samples[i] = acc * 0.45
     elif kind == "chuva":
         # Ruído branco suavizado (passa-baixa simples) simulando chuva contínua
         prev = 0.0
-        for i in range(n):
-            white = rng.uniform(-1.0, 1.0)
-            prev = 0.72 * prev + 0.28 * white
+        for _ in range(warmup):
+            prev = 0.72 * prev + 0.28 * uniform(-1.0, 1.0)
+        for i in range(total):
+            prev = 0.72 * prev + 0.28 * uniform(-1.0, 1.0)
             samples[i] = prev * 0.30
     elif kind == "lareira":
         # Base grave quente + estalos esporádicos curtos
+        rand = rng.random
         acc = 0.0
-        for i in range(n):
-            acc = max(-1.0, min(1.0, acc + rng.uniform(-0.06, 0.06))) * 0.985
-            crackle = rng.uniform(-0.5, 0.5) if rng.random() < 0.0018 else 0.0
-            samples[i] = max(-1.0, min(1.0, acc * 0.35 + crackle))
-    else:
-        return b""
+        for _ in range(warmup):
+            acc += uniform(-0.06, 0.06)
+            if acc > 1.0:
+                acc = 1.0
+            elif acc < -1.0:
+                acc = -1.0
+            acc *= 0.985
+        for i in range(total):
+            acc += uniform(-0.06, 0.06)
+            if acc > 1.0:
+                acc = 1.0
+            elif acc < -1.0:
+                acc = -1.0
+            acc *= 0.985
+            s = acc * 0.35 + (uniform(-0.5, 0.5) if rand() < 0.0018 else 0.0)
+            if s > 1.0:
+                s = 1.0
+            elif s < -1.0:
+                s = -1.0
+            samples[i] = s
 
-    # Crossfade curto nas extremidades para evitar clique no loop
-    fade = min(1024, n // 10)
+    # Overlap-add com curva equal-power (sin² + cos² = 1): a cauda extra
+    # [n : n+fade] é misturada sobre o início [0 : fade], garantindo transição
+    # contínua do último sample (n-1) para o primeiro (0) sem silêncio nem queda
+    # de volume.
+    half_pi = 0.5 * math.pi
+    sin = math.sin
+    cos = math.cos
     for i in range(fade):
-        w = 0.5 * (1.0 - math.cos(math.pi * i / fade))
-        samples[i] *= w
-        samples[n - 1 - i] *= w
+        angle = half_pi * (i / fade)
+        s = samples[i] * sin(angle) + samples[n + i] * cos(angle)
+        if s > 1.0:
+            s = 1.0
+        elif s < -1.0:
+            s = -1.0
+        samples[i] = s
 
-    pcm = array.array("h", (int(max(-1.0, min(1.0, s)) * 32767) for s in samples))
+    pcm = array.array("h", (int(samples[i] * 32767) for i in range(n)))
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)

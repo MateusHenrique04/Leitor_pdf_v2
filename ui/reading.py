@@ -126,15 +126,24 @@ class ReadingMixin:
     # ──────────────────────────────────────────────────────────────
 
     def _prepare_tts_text(self, chunk: str) -> str:
-        """Aplica filtros inteligentes de leitura (URLs/citações/parênteses) e
-        dicionário de pronúncias personalizadas antes de enviar ao TTS."""
+        """Aplica filtros inteligentes de leitura (URLs/citações/parênteses),
+        dicionário de pronúncias personalizadas e termos/frases ignorados antes
+        de enviar ao TTS. Retorna string vazia quando o trecho inteiro foi
+        ignorado."""
+        skip_urls = getattr(self, "_pref_tts_skip_urls", False)
+        skip_citations = getattr(self, "_pref_tts_skip_citations", False)
+        skip_parens = getattr(self, "_pref_tts_skip_parens", False)
         filtered = filter_speech_text(
             chunk,
-            skip_urls=getattr(self, "_pref_tts_skip_urls", False),
-            skip_citations=getattr(self, "_pref_tts_skip_citations", False),
-            skip_parens=getattr(self, "_pref_tts_skip_parens", False),
+            skip_urls=skip_urls,
+            skip_citations=skip_citations,
+            skip_parens=skip_parens,
         )
-        return pron.apply_rules(filtered or chunk)
+        base = filtered if (skip_urls or skip_citations or skip_parens) else chunk
+        result = pron.apply_rules(base).strip()
+        if not any(ch.isalnum() for ch in result):
+            return ""
+        return result
 
     def _read_from_point(self, page: int, x: float, y: float):
         """Começa a narrar diretamente a partir da frase na posição (x, y)."""
@@ -228,9 +237,15 @@ class ReadingMixin:
 
             # speak() nunca lança — trata as próprias falhas e devolve
             # (b"", []) para o loop pular o trecho (ver core/tts.py).
-            next_audio_task: asyncio.Task | None = asyncio.create_task(
-                speak(self._prepare_tts_text(chunks[start_idx]), self._voice, self._speed)
-            )
+            def _make_speak_task(raw_chunk: str) -> tuple[str, asyncio.Task | None]:
+                spoken_text = self._prepare_tts_text(raw_chunk)
+                if not spoken_text:
+                    return "", None
+                return spoken_text, asyncio.create_task(
+                    speak(spoken_text, self._voice, self._speed)
+                )
+
+            cur_tts_text, next_audio_task = _make_speak_task(chunks[start_idx])
 
             try:
                 for i in range(start_idx, len(chunks)):
@@ -243,23 +258,29 @@ class ReadingMixin:
                         self.current_chunk_idx = i
                         self._current_text = chunks[i]
 
+                    if next_audio_task is None:
+                        # Trecho inteiro foi ignorado por regra de filtro/exclusão.
+                        if i + 1 < len(chunks) and self._is_current_gen(gen):
+                            cur_tts_text, next_audio_task = _make_speak_task(chunks[i + 1])
+                        continue
+
+                    spoken_for_chunk = cur_tts_text
                     audio, timings = await next_audio_task
                     next_audio_task = None
+                    cur_tts_text = ""
 
                     if not self._is_current_gen(gen):
                         break
                     if not audio:
                         audio, timings = await self._recover_tts(
-                            self._prepare_tts_text(chunks[i]), gen
+                            spoken_for_chunk, gen
                         )
                         if not audio:      # geração trocou enquanto tentava
                             break
 
                     # Pré-gera o próximo trecho enquanto o atual toca
                     if i + 1 < len(chunks) and self._is_current_gen(gen):
-                        next_audio_task = asyncio.create_task(
-                            speak(self._prepare_tts_text(chunks[i + 1]), self._voice, self._speed)
-                        )
+                        cur_tts_text, next_audio_task = _make_speak_task(chunks[i + 1])
 
                     if not self._is_current_gen(gen):
                         break

@@ -53,22 +53,125 @@ def test_pronunciation_rules_crud_and_apply(tmp_path, monkeypatch):
         rid = pron.add_rule("API", "A P I", case_sensitive=True)
         assert rid is not None
         pron.add_rule("Kierkegaard", "Quírquegard", case_sensitive=False)
+        skip_id = pron.add_rule("PHILOSOPHY IN ITS INFANCY", skip=True)
+        assert skip_id is not None
 
         assert pron.apply_rules("A API de kierkegaard.") == "A A P I de Quírquegard."
         assert pron.apply_rules("api minuscula") == "api minuscula"
 
+        # Frase ignorada no início da página é removida mantendo o resto limpo
+        assert (
+            pron.apply_rules("PHILOSOPHY IN ITS INFANCY to have recognized.")
+            == "to have recognized."
+        )
+        # Página/trecho que só tem o cabeçalho ignorado vira vazio
+        assert pron.apply_rules("Philosophy   in\nits infancy") == ""
+
+        # Persiste e recarrega corretamente do disco
+        pron.reload()
+        assert len(pron.all_rules()) == 3
+        assert pron.apply_rules("PHILOSOPHY IN ITS INFANCY") == ""
+
         assert pron.remove_rule(rid) is True
+        assert pron.remove_rule(skip_id) is True
         assert len(pron.all_rules()) == 1
     finally:
         pron.reload()
 
 
 def test_ambient_wav_synthesis():
+    import array
+    import io
+    import math
+    import wave
+
+    def _rms(samples):
+        return math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
+
     for kind in ("chuva", "marrom", "lareira"):
         wav = ambient._synthesize_wav(kind)
         assert wav[:4] == b"RIFF"
-        assert len(wav) > 1000
+        with wave.open(io.BytesIO(wav), "rb") as wf:
+            rate = wf.getframerate()
+            n_frames = wf.getnframes()
+            raw = wf.readframes(n_frames)
+        duration = n_frames / rate
+        assert duration >= 10.0
+        pcm = array.array("h")
+        pcm.frombytes(raw)
+        win = int(rate * 0.25)
+        rms_start = _rms(pcm[:win])
+        rms_mid = _rms(pcm[n_frames // 2 : n_frames // 2 + win])
+        rms_end = _rms(pcm[-win:])
+        # Sem silêncio ou queda abrupta de volume nas bordas do loop
+        assert rms_mid > 100
+        assert rms_start > rms_mid * 0.45
+        assert rms_end > rms_mid * 0.45
     assert ambient._synthesize_wav("off") == b""
+
+
+def test_focus_mode_confirms_app_switch(monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication, QMainWindow
+
+    from ui.focus_dialog import FocusMixin
+
+    app = QApplication.instance() or QApplication([])
+
+    class DummyFocusWin(FocusMixin, QMainWindow):
+        def __init__(self):
+            super().__init__()
+            self._alive = True
+            self.brought_to_front = 0
+            self.blocked_count = 0
+            self.ask_result = False
+            self.ask_calls = 0
+            self._init_focus()
+
+        def _ui_focus_active(self, active: bool):
+            pass
+
+        def _set_focus_text(self, text: str):
+            pass
+
+        def _focus_blocked_feedback(self):
+            self.blocked_count += 1
+
+        def _bring_to_front_for_focus(self):
+            self.brought_to_front += 1
+
+        def _ask_focus_leave(self) -> bool:
+            self.ask_calls += 1
+            return self.ask_result
+
+    win = DummyFocusWin()
+    try:
+        monkeypatch.setattr(app, "applicationState", lambda: Qt.ApplicationState.ApplicationInactive)
+
+        # Inativo: sair do app não pergunta nada
+        win._confirm_leave_focus_app()
+        assert win.ask_calls == 0
+
+        # Ativo + usuário escolhe voltar para a leitura -> mantém foco
+        win._focus_start(10)
+        win.ask_result = False
+        win._confirm_leave_focus_app()
+        assert win.ask_calls == 1
+        assert win._focus_active is True
+        assert win.blocked_count == 1
+        assert win.brought_to_front >= 2
+
+        # Agora usuário confirma encerrar o foco para trocar de app
+        win._focus_prompt_open = False
+        win.ask_result = True
+        win._confirm_leave_focus_app()
+        assert win.ask_calls == 2
+        assert win._focus_active is False
+    finally:
+        win._alive = False
+        win._focus_cleanup()
+        win.close()
 
 
 def test_srs_and_vocabulary_review(tmp_path, monkeypatch):
