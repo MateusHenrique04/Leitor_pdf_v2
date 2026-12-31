@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import threading
+import weakref
 
-from PySide6.QtCore import QPoint, QRectF, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox,
@@ -96,10 +97,15 @@ class _RoundedPopup(QFrame):
         self.show()
 
 
+class _InlineTranslateBridge(QObject):
+    """Ponte thread-safe para entregar tradução inline ao DictPopup sem risco
+    de `RuntimeError` caso o popup (WA_DeleteOnClose) seja fechado antes da
+    resposta chegar."""
+    done = Signal(object)
+
+
 class DictPopup(_RoundedPopup):
     """Popup de definição de palavra com botão para traduzir para PT-BR."""
-
-    _sig_inline_trans = Signal(object)
 
     def __init__(self, parent, word: str, result: dict | None,
                  detected_lang: str | None = None):
@@ -109,7 +115,6 @@ class DictPopup(_RoundedPopup):
         self._inline_translation = ""
         self._inline_source_lang = ""
         self._alive = True
-        self._sig_inline_trans.connect(self._on_inline_translation)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(4, 8, 4, 8)
@@ -119,6 +124,14 @@ class DictPopup(_RoundedPopup):
         self._lay = QVBoxLayout(self._content)
         self._lay.setContentsMargins(10, 8, 10, 4)
         self._lay.setSpacing(4)
+
+        saved_entry = vocab.lookup_term(word)
+        if saved_entry and saved_entry.get("translation"):
+            saved_lbl = QLabel(f"★ Vocabulário salvo: {saved_entry['translation']}")
+            saved_lbl.setObjectName("dictPos")
+            saved_lbl.setWordWrap(True)
+            saved_lbl.setContentsMargins(2, 0, 2, 4)
+            self._lay.addWidget(saved_lbl)
 
         network_error = bool(result and result.get("_network_error"))
         if network_error:
@@ -221,16 +234,32 @@ class DictPopup(_RoundedPopup):
         self._trans_box.show()
         self._refit()
 
+        bridge = _InlineTranslateBridge(parent_win)
+        popup_ref = weakref.ref(self)
+
+        def _deliver(result):
+            try:
+                popup = popup_ref()
+                if popup is not None and popup._alive:
+                    popup._on_inline_translation(result)
+            finally:
+                bridge.deleteLater()
+
+        bridge.done.connect(_deliver)
+
         threading.Thread(
             target=self._fetch_translation,
-            args=(word, src),
+            args=(word, src, bridge),
             daemon=True,
         ).start()
 
-    def _fetch_translation(self, word: str, source_lang: str | None):
+    @staticmethod
+    def _fetch_translation(word: str, source_lang: str | None, bridge: _InlineTranslateBridge):
         result = tr.translate(word, target_lang="pt-BR", source_lang=source_lang)
-        if self._alive:
-            self._sig_inline_trans.emit(result)
+        try:
+            bridge.done.emit(result)
+        except RuntimeError:
+            pass
 
     def _on_inline_translation(self, result):
         if not self._alive:

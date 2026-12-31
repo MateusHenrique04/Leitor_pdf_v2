@@ -34,6 +34,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 import unicodedata
 import uuid
 from datetime import datetime
@@ -44,6 +45,7 @@ from data._jsonio import load_json, save_json
 log = logging.getLogger(__name__)
 
 _cache: dict | None = None
+_lock = threading.RLock()
 
 
 def _valid(h: dict) -> bool:
@@ -108,28 +110,31 @@ def _backup() -> None:
 
 def _load() -> dict:
     global _cache
-    if _cache is None:
-        raw = load_json(config.HIGHLIGHTS_FILE, {})
-        _cache = _clean_structure(raw)
-        if _cache != raw:
-            _backup()
-        if _migrate_missing_ids(_cache):
-            save_json(config.HIGHLIGHTS_FILE, _cache)
-    return _cache
+    with _lock:
+        if _cache is None:
+            raw = load_json(config.HIGHLIGHTS_FILE, {})
+            _cache = _clean_structure(raw)
+            if _cache != raw:
+                _backup()
+            if _migrate_missing_ids(_cache):
+                save_json(config.HIGHLIGHTS_FILE, _cache)
+        return _cache
 
 
 def reload() -> None:
     """Descarta o cache em memória sem salvá-lo (ver data/library.reload)."""
     global _cache
-    _cache = None
-    _undo.clear()
+    with _lock:
+        _cache = None
+        _undo.clear()
 
 
 def save_to_disk() -> bool:
     """Salva o cache em disco. Retorna False se a gravação falhar."""
-    if _cache is None:
-        return True
-    ok = save_json(config.HIGHLIGHTS_FILE, _cache)
+    with _lock:
+        if _cache is None:
+            return True
+        ok = save_json(config.HIGHLIGHTS_FILE, _cache)
     if not ok:
         log.error("Grifos não puderam ser salvos — alterações podem ser perdidas.")
     return ok
@@ -139,14 +144,16 @@ def save_to_disk() -> bool:
 
 def get(book_path: str, page: int) -> list[dict]:
     """Retorna lista de grifos da página (vazia se não houver)."""
-    data = _load()
-    return [h for h in data.get(book_path, {}).get(str(page), []) if _valid(h)]
+    with _lock:
+        data = _load()
+        return [h for h in data.get(book_path, {}).get(str(page), []) if _valid(h)]
 
 
 def all_for_book(book_path: str) -> dict[str, list[dict]]:
     """Retorna todos os grifos do livro, por página (dict vazio se não houver)."""
-    return {p: [h for h in lst if _valid(h)]
-            for p, lst in _load().get(book_path, {}).items()}
+    with _lock:
+        return {p: [h for h in lst if _valid(h)]
+                for p, lst in _load().get(book_path, {}).items()}
 
 
 def add(book_path: str, page: int, x0: float, y0: float,
@@ -205,9 +212,14 @@ def add_text_highlight(book_path: str, page: int, text: str, spans: list[dict],
 
 
 def update(book_path: str, page: int, highlight_id: str, **changes) -> bool:
-    """Altera cor e/ou nota. Lança OSError (sem alterar nada) se não salvar."""
-    if set(changes) - {"color", "note"}:
-        raise ValueError("só é possível alterar cor e nota")
+    """Altera cor, nota e/ou tags. Lança OSError (sem alterar nada) se não salvar."""
+    if set(changes) - {"color", "note", "tags"}:
+        raise ValueError("só é possível alterar cor, nota e tags")
+    if "tags" in changes:
+        raw_tags = changes["tags"]
+        if isinstance(raw_tags, str):
+            raw_tags = [t.strip().lstrip("#") for t in re.split(r"[,;\s]+", raw_tags) if t.strip()]
+        changes["tags"] = sorted({str(t).strip().lstrip("#") for t in (raw_tags or []) if str(t).strip()})
     for h in get(book_path, page):
         if h["id"] == highlight_id:
             before = dict(h)
@@ -293,29 +305,31 @@ _undo: list[tuple[str, dict]] = []
 
 def _undoable(fn):
     def wrapper(book_path, *args, **kwargs):
-        before = copy.deepcopy(_load().get(book_path, {}))
-        result = fn(book_path, *args, **kwargs)
-        if _load().get(book_path, {}) != before:
-            _undo.append((book_path, before))
-            del _undo[:-30]
-        return result
+        with _lock:
+            before = copy.deepcopy(_load().get(book_path, {}))
+            result = fn(book_path, *args, **kwargs)
+            if _load().get(book_path, {}) != before:
+                _undo.append((book_path, before))
+                del _undo[:-30]
+            return result
     return wrapper
 
 
 def undo(book_path: str) -> bool:
     """Desfaz a última alteração deste livro. False se não houver."""
-    for i in range(len(_undo) - 1, -1, -1):
-        if _undo[i][0] != book_path:
-            continue
-        data = _load()
-        current = data.get(book_path, {})
-        data[book_path] = copy.deepcopy(_undo[i][1])
-        if not save_to_disk():
-            data[book_path] = current
-            raise OSError("não foi possível salvar o arquivo de grifos")
-        del _undo[i]
-        return True
-    return False
+    with _lock:
+        for i in range(len(_undo) - 1, -1, -1):
+            if _undo[i][0] != book_path:
+                continue
+            data = _load()
+            current = data.get(book_path, {})
+            data[book_path] = copy.deepcopy(_undo[i][1])
+            if not save_to_disk():
+                data[book_path] = current
+                raise OSError("não foi possível salvar o arquivo de grifos")
+            del _undo[i]
+            return True
+        return False
 
 
 add = _undoable(add)
@@ -346,6 +360,58 @@ def to_markdown(title: str, items: list[tuple[int, dict, str]], color_names: dic
         details = [color_names.get(h.get("color"), h.get("color", "")),
                    h.get("created_at", "")[:10]]
         lines += ["", "*" + " · ".join(d for d in details if d) + "*", ""]
+        if h.get("note"):
+            lines += [f"**Nota:** {h['note']}", ""]
+    return "\n".join(lines)
+
+
+def to_obsidian_markdown(
+    title: str,
+    items: list[tuple[int, dict, str]],
+    color_names: dict,
+    toc: list[tuple[int, str, int]] | None = None,
+) -> str:
+    """Exporta os grifos no formato Obsidian com YAML frontmatter, tags `#tag`
+    e agrupamento automático por capítulo do sumário (quando disponível)."""
+    all_tags = sorted({
+        tag
+        for _p, h, _t in items
+        for tag in (h.get("tags") or [])
+        if str(tag).strip()
+    })
+    today = datetime.now().strftime("%Y-%m-%d")
+    lines = [
+        "---",
+        f'title: "{title.replace(chr(34), chr(39))}"',
+        f"exported_at: {today}",
+        f"highlights: {len(items)}",
+    ]
+    if all_tags:
+        lines.append("tags:")
+        for t in all_tags:
+            lines.append(f"  - {t}")
+    lines += ["---", "", f"# {title}", ""]
+
+    def _chapter(page_num: int) -> str:
+        best = ""
+        for _lvl, ch_title, ch_page in (toc or []):
+            if ch_page <= page_num:
+                best = ch_title.strip()
+            else:
+                break
+        return best
+
+    last_chapter = None
+    for page, h, text in sorted(items, key=lambda i: (i[0], i[1]["y0"], i[1]["x0"])):
+        ch = _chapter(page) or f"Página {page}"
+        if ch != last_chapter:
+            lines += [f"## {ch}", ""]
+            last_chapter = ch
+        lines += [f"> {line}" for line in (text or "(texto não extraível)").split("\n")]
+        color = color_names.get(h.get("color"), h.get("color", ""))
+        tag_str = " ".join(f"#{t}" for t in (h.get("tags") or []))
+        meta = " · ".join(p for p in (f"p. {page}", color, tag_str) if p)
+        lines += ["", f"*{meta}*", ""]
         if h.get("note"):
             lines += [f"**Nota:** {h['note']}", ""]
     return "\n".join(lines)

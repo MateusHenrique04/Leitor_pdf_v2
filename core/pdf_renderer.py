@@ -19,6 +19,7 @@ thread de background, nunca na thread principal.
 import logging
 import re
 import threading
+import time
 import unicodedata
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
@@ -77,8 +78,12 @@ class TextSelection:
     spans: list[dict]    # um retângulo por linha, em pontos PDF
 
 
+_LAZY_SCAN_THRESHOLD = 40
+_LAZY_SCAN_SAMPLE_COUNT = 30
+
+
 class PDFRenderer:
-    def __init__(self, filepath: str):
+    def __init__(self, filepath: str, *, lazy_scan: bool = False):
         # PyMuPDF não é thread-safe: a UI, as threads de prefetch, a busca
         # em todas as páginas e o loop de leitura acessam _doc e _cache
         # concorrentemente. Este lock protege todo acesso a ambos.
@@ -109,28 +114,67 @@ class PDFRenderer:
         self._raw_cache: OrderedDict[tuple[int, float], tuple[int, int, bytes]] = OrderedDict()
         self._page_sizes: dict[int, tuple[float, float]] = {}
 
-        # Detecta cabeçalhos/rodapés repetidos (≥30% das páginas) para remover do TTS
-        # (__init__ roda antes de qualquer outra thread conhecer este
-        # renderer, então o lock aqui é só por consistência com os demais
-        # métodos, não por uma race real.)
-        #
-        # A contagem usa a linha com os dígitos mascarados (_skip_key): a
-        # maioria dos rodapés carrega o número da página — "Editora X —
-        # Página 17", "17 | Capítulo 2" — e com a string literal como chave
-        # cada página virava uma ocorrência única, nunca batendo o limiar.
-        # O rodapé escapava e era lido em voz alta a cada virada de página.
-        #
-        # A mesma varredura já tem o texto de cada página na mão, então
-        # aproveita para medir quanto texto cada uma tem (page_lengths):
-        # é disso que sai a estimativa de duração do audiolivro, sem
-        # custar uma segunda passagem pelo documento.
+        self.page_lengths: list[int] = []
+        self._skip: set[str] = set()
+        self._scan_complete = False
+
+        if lazy_scan and self.total > _LAZY_SCAN_THRESHOLD:
+            self._sample_scan()
+        else:
+            self._full_scan_sync()
+
+    @property
+    def scan_complete(self) -> bool:
+        return self._scan_complete
+
+    def _scan_page_text(self, page_idx: int) -> tuple[int, str | None, str | None] | None:
+        with self._lock:
+            if self._closed:
+                return None
+            raw = self._doc[page_idx].get_text()
+        lines = [ln.strip() for ln in raw.split("\n") if ln.strip()]
+        length = sum(len(ln) for ln in lines)
+        first_key = _skip_key(lines[0]) if lines else None
+        last_key = _skip_key(lines[-1]) if len(lines) > 1 else None
+        return length, first_key, last_key
+
+    def _sample_scan(self) -> None:
+        """Amostra páginas distribuídas pelo livro para abrir PDFs grandes em
+        fração de segundo. `complete_scan()` refina os dados em background."""
+        n_samples = min(_LAZY_SCAN_SAMPLE_COUNT, self.total)
+        indices = sorted({
+            int(i * (self.total - 1) / max(1, n_samples - 1))
+            for i in range(n_samples)
+        })
         hdr: dict[str, int] = {}
         ftr: dict[str, int] = {}
-        self.page_lengths: list[int] = []
+        sampled_lengths: dict[int, int] = {}
+        for idx in indices:
+            res = self._scan_page_text(idx)
+            if res is None:
+                return
+            length, fk, lk = res
+            sampled_lengths[idx] = length
+            if fk is not None:
+                hdr[fk] = hdr.get(fk, 0) + 1
+            if lk is not None:
+                ftr[lk] = ftr.get(lk, 0) + 1
+        avg_len = (
+            int(sum(sampled_lengths.values()) / len(sampled_lengths))
+            if sampled_lengths else 0
+        )
+        self.page_lengths = [sampled_lengths.get(i, avg_len) for i in range(self.total)]
+        thr = max(3, int(len(indices) * 0.30))
+        self._skip = {k for k, v in {**hdr, **ftr}.items() if v >= thr}
+
+    def _full_scan_sync(self) -> None:
+        hdr: dict[str, int] = {}
+        ftr: dict[str, int] = {}
+        lengths: list[int] = []
         with self._lock:
             for page in self._doc:
                 lines = [ln.strip() for ln in page.get_text().split("\n") if ln.strip()]
-                self.page_lengths.append(sum(len(ln) for ln in lines))
+                lengths.append(sum(len(ln) for ln in lines))
                 if lines:
                     k = _skip_key(lines[0])
                     if k is not None:
@@ -139,9 +183,53 @@ class PDFRenderer:
                     k = _skip_key(lines[-1])
                     if k is not None:
                         ftr[k] = ftr.get(k, 0) + 1
-
         thr = max(3, int(self.total * 0.30))
+        self.page_lengths = lengths
         self._skip = {k for k, v in {**hdr, **ftr}.items() if v >= thr}
+        self._scan_complete = True
+
+    def preload_page_sizes(self) -> None:
+        """Pré-carrega `self._page_sizes` fora da thread da UI para que o modo
+        contínuo monte a cena sem disputar `self._lock` na main thread."""
+        with self._lock:
+            if self._closed:
+                return
+            for i in range(self.total):
+                if i not in self._page_sizes:
+                    r = self._doc[i].rect
+                    self._page_sizes[i] = (float(r.width), float(r.height))
+
+    def complete_scan(self) -> bool:
+        """Completa a varredura exata de `page_lengths` e `_skip` sem bloquear
+        o lock por longos períodos (seguro para rodar em background)."""
+        if self._scan_complete or self._closed:
+            return False
+        hdr: dict[str, int] = {}
+        ftr: dict[str, int] = {}
+        lengths: list[int] = []
+        for idx in range(self.total):
+            if self._closed:
+                return False
+            res = self._scan_page_text(idx)
+            if res is None:
+                return False
+            length, fk, lk = res
+            lengths.append(length)
+            if fk is not None:
+                hdr[fk] = hdr.get(fk, 0) + 1
+            if lk is not None:
+                ftr[lk] = ftr.get(lk, 0) + 1
+            # Cede o lock/GIL brevemente para nunca causar starvation na UI
+            time.sleep(0.002)
+        thr = max(3, int(self.total * 0.30))
+        new_skip = {k for k, v in {**hdr, **ftr}.items() if v >= thr}
+        with self._lock:
+            if self._closed:
+                return False
+            self.page_lengths = lengths
+            self._skip = new_skip
+            self._scan_complete = True
+        return True
 
     def render_page(self, n: int) -> Image.Image:
         """Renderiza a página n (0-indexed) e retorna uma imagem PIL."""
@@ -296,6 +384,7 @@ class PDFRenderer:
             if self._closed:
                 return []
             page = self._doc[n]
+            rot = page.rotation_matrix if page.rotation else None
 
             # ── Etapa 1: frase completa via search_for ───────────────
             # Tenta com quads=True para múltiplos retângulos em frases multi-linha
@@ -304,7 +393,7 @@ class PDFRenderer:
                 if quads:
                     rects = []
                     for q in quads:
-                        r = q.rect
+                        r = q.rect * rot if rot is not None else q.rect
                         rects.append({"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1})
                     return rects
             except Exception as e:
@@ -317,11 +406,21 @@ class PDFRenderer:
                 log.debug("search_for() falhou na página %d: %s", n, e)
                 matches = []
             if matches:
-                return [{"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1} for r in matches]
+                out = []
+                for m in matches:
+                    r = m * rot if rot is not None else m
+                    out.append({"x0": r.x0, "y0": r.y0, "x1": r.x1, "y1": r.y1})
+                return out
 
             # ── Monta estrutura de palavras por linha ─────────────────
             # words_in_page: lista de (x0,y0,x1,y1,word,block_n,line_n,word_n)
-            words_in_page = page.get_text("words")
+            raw_words = page.get_text("words")
+            if rot is not None:
+                words_in_page = [
+                    (*(fitz.Rect(w[:4]) * rot), *w[4:]) for w in raw_words
+                ]
+            else:
+                words_in_page = raw_words
 
         if not words_in_page:
             return []
@@ -516,22 +615,45 @@ class PDFRenderer:
     def word_at(self, n: int, pdf_x: float, pdf_y: float) -> str | None:
         """
         Retorna a palavra que contém o ponto (pdf_x, pdf_y) na página n (0-indexed).
-        Usa get_text('words') do PyMuPDF — cada item é (x0, y0, x1, y1, word, ...).
+        Reutiliza o cache de palavras com rotação aplicada (`_words_for_selection`).
         Retorna None se nenhuma palavra for encontrada nessa posição.
         """
-        if n < 0 or n >= self.total:
-            return None
-        with self._lock:
-            if self._closed:
-                return None
-            page = self._doc[n]
-            rot = page.rotation_matrix if page.rotation else None
-            raw_words = page.get_text("words")
-        for w in raw_words:
-            r = fitz.Rect(w[:4]) * rot if rot is not None else fitz.Rect(w[:4])
-            if r.x0 <= pdf_x <= r.x1 and r.y0 <= pdf_y <= r.y1:
+        for w in self._words_for_selection(n):
+            if w[0] <= pdf_x <= w[2] and w[1] <= pdf_y <= w[3]:
                 return re.sub(r"[^\w\-']", "", w[4]).strip() or None
         return None
+
+    def content_bbox(self, n: int, padding: float = 10.0) -> tuple[float, float, float, float]:
+        """Retorna `(x0, y0, x1, y1)` da área útil de conteúdo (texto/imagens)
+        da página `n` em pontos PDF, usado pelo modo Recortar Margens."""
+        pw, ph = self.page_size(n)
+        if n < 0 or n >= self.total:
+            return (0.0, 0.0, pw, ph)
+        with self._lock:
+            if self._closed:
+                return (0.0, 0.0, pw, ph)
+            page = self._doc[n]
+            rot = page.rotation_matrix if page.rotation else None
+            blocks = page.get_text("blocks") or []
+        if not blocks:
+            return (0.0, 0.0, pw, ph)
+        xs0, ys0, xs1, ys1 = [], [], [], []
+        for b in blocks:
+            r = fitz.Rect(b[:4]) * rot if rot is not None else fitz.Rect(b[:4])
+            if r.width > 1 and r.height > 1:
+                xs0.append(r.x0)
+                ys0.append(r.y0)
+                xs1.append(r.x1)
+                ys1.append(r.y1)
+        if not xs0:
+            return (0.0, 0.0, pw, ph)
+        x0 = max(0.0, min(xs0) - padding)
+        y0 = max(0.0, min(ys0) - padding)
+        x1 = min(pw, max(xs1) + padding)
+        y1 = min(ph, max(ys1) + padding)
+        if (x1 - x0) < pw * 0.25 or (y1 - y0) < ph * 0.20:
+            return (0.0, 0.0, pw, ph)
+        return (x0, y0, x1, y1)
 
     def page_size(self, n: int) -> tuple[float, float]:
         """Largura e altura da página n em pontos PDF (1 pt = 1/72 pol).
@@ -620,12 +742,19 @@ class PDFRenderer:
             log.warning("Falha ao ler sumário do PDF: %s", e)
             return []
 
+    def mark_closed(self) -> None:
+        """Sinaliza fechamento imediato sem aguardar o lock (interrompe scans em curso)."""
+        self._closed = True
+
     def close(self):
+        self._closed = True
         with self._lock:
-            if self._closed:
+            if self._doc is None:
                 return
-            self._closed = True
-            self._doc.close()
-            self._cache.clear()
-            self._words_cache.clear()
-            self._raw_cache.clear()
+            try:
+                self._doc.close()
+            finally:
+                self._doc = None
+                self._cache.clear()
+                self._words_cache.clear()
+                self._raw_cache.clear()

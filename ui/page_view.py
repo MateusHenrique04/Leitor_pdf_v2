@@ -87,6 +87,7 @@ _CONT_CACHE_MAX = 16
 
 # Z dos itens da cena (de baixo para cima).
 _Z_PAPER, _Z_PAGE, _Z_SAVED, _Z_SEARCH, _Z_CHUNK, _Z_WORD, _Z_SELECTION = range(7)
+_Z_VOCAB = 1.5
 
 
 class PageView(QGraphicsView):
@@ -135,7 +136,7 @@ class PageView(QGraphicsView):
         self._scene.addItem(self._pix)
 
         self._layers: dict[int, list[_HighlightItem]] = {
-            _Z_SAVED: [], _Z_SEARCH: [], _Z_CHUNK: [], _Z_WORD: [], _Z_SELECTION: [],
+            _Z_VOCAB: [], _Z_SAVED: [], _Z_SEARCH: [], _Z_CHUNK: [], _Z_WORD: [], _Z_SELECTION: [],
         }
 
         # Estado
@@ -149,6 +150,12 @@ class PageView(QGraphicsView):
         self._fit_mode = DEFAULT_FIT_MODE
         self._scroll_mode = DEFAULT_SCROLL_MODE
         self._page_theme = DEFAULT_PAGE_THEME
+        self._page_contrast = 1.0
+        self._crop_margins = False
+        self._crop_rect: tuple[float, float, float, float] | None = None
+        self._reading_ruler = False
+        self._ruler_y_vp: float = 240.0
+        self._ruler_height_vp: float = 56.0
         self._raw_img: QImage | None = None
         self._scale = 1.0          # px lógicos por ponto PDF (ajuste × zoom)
         self._pix_scale = 0.0      # px por ponto da imagem atualmente exibida
@@ -221,8 +228,26 @@ class PageView(QGraphicsView):
     def last_event_page(self) -> int:
         return self._last_event_page if self._last_event_page >= 0 else self._page
 
+    @property
+    def page_contrast(self) -> float:
+        return self._page_contrast
+
+    @property
+    def crop_margins(self) -> bool:
+        return self._crop_margins
+
+    @property
+    def reading_ruler(self) -> bool:
+        return self._reading_ruler
+
     def _is_continuous(self) -> bool:
         return self._scroll_mode == "continuo"
+
+    def _is_spread(self) -> bool:
+        return self._scroll_mode == "dupla"
+
+    def _is_multi_slot(self) -> bool:
+        return self._scroll_mode in ("continuo", "dupla")
 
     def _clear_continuous_items(self):
         for slot in self._cont_pages:
@@ -268,12 +293,52 @@ class PageView(QGraphicsView):
         m = PAGE_MARGIN_PT
         self._scene.setSceneRect(QRectF(-m, -m, max_w + 2 * m, y + 2 * m))
 
+    def _build_spread_scene(self, renderer, left_page: int):
+        """Exibe 2 páginas lado a lado (modo Livro Aberto)."""
+        self._clear_continuous_items()
+        self._cont_renderer = renderer
+        pages = [left_page]
+        if left_page + 1 < renderer.total:
+            pages.append(left_page + 1)
+        paper_brush = QBrush(_paper_color(self._page_theme))
+        border_pen = QPen(QColor(0, 0, 0, 70), 0)
+        x = 0.0
+        max_h = 0.0
+        for idx, p in enumerate(pages):
+            w, h = renderer.page_size(p)
+            paper = self._scene.addRect(QRectF(x, 0.0, w, h), border_pen, paper_brush)
+            paper.setZValue(_Z_PAPER)
+            pix = QGraphicsPixmapItem()
+            pix.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+            pix.setZValue(_Z_PAGE)
+            pix.setPos(x, 0.0)
+            pix.setVisible(False)
+            self._scene.addItem(pix)
+            self._cont_pages.append(_PageSlot(p, x, 0.0, w, h, paper, pix))
+            self._cont_tops.append(0.0)
+            max_h = max(max_h, h)
+            x += w + (PAGE_GAP_PT if idx < len(pages) - 1 else 0.0)
+        self._max_pw = max(x, 1.0)
+        self._ph = max(max_h, 1.0)
+        m = PAGE_MARGIN_PT
+        self._scene.setSceneRect(QRectF(-m, -m, self._max_pw + 2 * m, self._ph + 2 * m))
+
+    def _slot_for_page(self, page: int) -> _PageSlot | None:
+        if self._is_continuous():
+            if 0 <= page < len(self._cont_pages):
+                return self._cont_pages[page]
+            return None
+        for slot in self._cont_pages:
+            if slot.page == page:
+                return slot
+        return None
+
     def _page_offset(self, page: int | None = None) -> tuple[float, float]:
-        if not self._is_continuous() or not self._cont_pages:
+        if not self._is_multi_slot() or not self._cont_pages:
             return (0.0, 0.0)
         idx = self._page if page is None else page
-        if 0 <= idx < len(self._cont_pages):
-            slot = self._cont_pages[idx]
+        slot = self._slot_for_page(idx)
+        if slot is not None:
             return (slot.x, slot.y)
         return (0.0, 0.0)
 
@@ -284,6 +349,12 @@ class PageView(QGraphicsView):
         return max(0, min(idx, len(self._cont_pages) - 1))
 
     def _page_at_scene_pos(self, pos: QPointF) -> tuple[int, float, float]:
+        if self._is_spread() and self._cont_pages:
+            for slot in self._cont_pages:
+                if slot.x <= pos.x() <= slot.x + slot.w:
+                    return (slot.page, pos.x() - slot.x, pos.y() - slot.y)
+            slot = self._cont_pages[0]
+            return (slot.page, pos.x() - slot.x, pos.y() - slot.y)
         if not self._is_continuous() or not self._cont_pages:
             return (self._page, pos.x(), pos.y())
         idx = self._page_at_scene_y(pos.y())
@@ -292,6 +363,8 @@ class PageView(QGraphicsView):
 
     def visible_page_range(self) -> tuple[int, int]:
         """Retorna (primeira, última) páginas visíveis no viewport (0-indexed)."""
+        if self._is_spread() and self._cont_pages:
+            return (self._cont_pages[0].page, self._cont_pages[-1].page)
         if not self._is_continuous() or not self._cont_pages:
             return (self._page, self._page) if self._page >= 0 else (0, -1)
         vr = self.mapToScene(self.viewport().rect()).boundingRect()
@@ -323,6 +396,16 @@ class PageView(QGraphicsView):
         self.clear_selection()
         self._pw, self._ph = renderer.page_size(n)
 
+        if self._is_spread():
+            self._paper.setVisible(False)
+            self._pix.setVisible(False)
+            self._crop_rect = None
+            self._build_spread_scene(renderer, n)
+            self._apply_scale()
+            self.scroll_to_top()
+            self._render_timer.start(20)
+            return
+
         if self._is_continuous():
             self._paper.setVisible(False)
             self._pix.setVisible(False)
@@ -340,8 +423,17 @@ class PageView(QGraphicsView):
 
         self._clear_continuous_items()
         self._paper.setVisible(True)
+        self._crop_rect = (
+            renderer.content_bbox(n)
+            if (self._crop_margins and hasattr(renderer, "content_bbox"))
+            else None
+        )
         m = PAGE_MARGIN_PT
-        self._scene.setSceneRect(QRectF(-m, -m, self._pw + 2 * m, self._ph + 2 * m))
+        if self._crop_rect is not None:
+            cx0, cy0, cx1, cy1 = self._crop_rect
+            self._scene.setSceneRect(QRectF(cx0 - m, cy0 - m, (cx1 - cx0) + 2 * m, (cy1 - cy0) + 2 * m))
+        else:
+            self._scene.setSceneRect(QRectF(-m, -m, self._pw + 2 * m, self._ph + 2 * m))
         self._raw_img = None
         self._paper.setBrush(QBrush(_paper_color(self._page_theme)))
         self._paper.setRect(QRectF(0, 0, self._pw, self._ph))
@@ -404,10 +496,17 @@ class PageView(QGraphicsView):
         if vw < 20 or vh < 20:
             return
         m = PAGE_MARGIN_PT
-        ref_w = self._max_pw if (self._is_continuous() and self._cont_pages) else self._pw
-        sw, sh = ref_w + 2 * m, self._ph + 2 * m
+        if self._is_multi_slot() and self._cont_pages:
+            ref_w, ref_h = self._max_pw, self._ph
+        elif self._crop_rect is not None:
+            cx0, cy0, cx1, cy1 = self._crop_rect
+            ref_w, ref_h = max(10.0, cx1 - cx0), max(10.0, cy1 - cy0)
+        else:
+            ref_w, ref_h = self._pw, self._ph
+        sw, sh = ref_w + 2 * m, ref_h + 2 * m
         if self._fit_mode == "coluna":
-            fit = min(vw / sw, COLUMN_MAX_WIDTH_PX / sw)
+            col_max = COLUMN_MAX_WIDTH_PX * (1.85 if self._is_spread() else 1.0)
+            fit = min(vw / sw, col_max / sw)
         elif self._fit_mode == "largura":
             fit = vw / sw
         else:
@@ -455,18 +554,50 @@ class PageView(QGraphicsView):
         paper_brush = QBrush(_paper_color(theme))
         self._paper.setBrush(paper_brush)
         if self._raw_img is not None and not self._raw_img.isNull():
-            themed = _tint_page_image(self._raw_img, theme)
+            themed = _tint_page_image(self._raw_img, theme, self._page_contrast)
             self._pix.setPixmap(QPixmap.fromImage(themed))
         for slot in self._cont_pages:
             slot.paper.setBrush(paper_brush)
             if slot.raw_img is not None and not slot.raw_img.isNull():
-                themed = _tint_page_image(slot.raw_img, theme)
+                themed = _tint_page_image(slot.raw_img, theme, self._page_contrast)
                 slot.pix.setPixmap(QPixmap.fromImage(themed))
         dark = theme == "escuro"
         for items in self._layers.values():
             for it in items:
                 it._dark_page = dark
                 it.update()
+
+    def set_page_contrast(self, contrast: float):
+        """Ajusta contraste (0.8..1.6) das páginas já renderizadas sem reler o PDF."""
+        val = max(0.8, min(1.6, round(float(contrast), 2)))
+        if abs(val - self._page_contrast) < 0.01:
+            return
+        self._page_contrast = val
+        if self._raw_img is not None and not self._raw_img.isNull():
+            self._pix.setPixmap(QPixmap.fromImage(
+                _tint_page_image(self._raw_img, self._page_theme, self._page_contrast)
+            ))
+        for slot in self._cont_pages:
+            if slot.raw_img is not None and not slot.raw_img.isNull():
+                slot.pix.setPixmap(QPixmap.fromImage(
+                    _tint_page_image(slot.raw_img, self._page_theme, self._page_contrast)
+                ))
+
+    def set_crop_margins(self, on: bool):
+        """Recorta margens vazias da folha (modo página única) para ampliar o texto."""
+        on = bool(on)
+        if on == self._crop_margins:
+            return
+        self._crop_margins = on
+        if self._renderer is not None and self._page >= 0 and not self._is_multi_slot():
+            self.show_page(self._renderer, self._page)
+
+    def set_reading_ruler(self, on: bool):
+        """Liga/desliga a régua de foco horizontal (máscara translúcida)."""
+        self._reading_ruler = bool(on)
+        self.setMouseTracking(self._reading_ruler)
+        self.viewport().setMouseTracking(self._reading_ruler)
+        self.viewport().update()
 
     def set_zoom(self, zoom: float):
         zoom = max(ZOOM_MIN, min(ZOOM_MAX, round(zoom, 2)))
@@ -517,7 +648,7 @@ class PageView(QGraphicsView):
         renderer = self._renderer
         if renderer is None or self._page < 0 or self._scale <= 0:
             return
-        if self._is_continuous():
+        if self._is_multi_slot():
             self._ensure_continuous_quality(renderer)
             return
         cap = math.sqrt(MAX_RENDER_PIXELS / max(1.0, self._pw * self._ph))
@@ -532,24 +663,29 @@ class PageView(QGraphicsView):
         ).start()
 
     def _ensure_continuous_quality(self, renderer):
-        """Renderiza as páginas visíveis + margem acima/abaixo no modo contínuo."""
+        """Renderiza as páginas visíveis + margem (contínuo) ou o par atual (dupla)."""
         if not self._cont_pages:
             return
-        first, last = self.visible_page_range()
-        keep_first = max(0, first - 1)
-        keep_last = min(len(self._cont_pages) - 1, last + 2)
-        center = (first + last) / 2.0
-        candidates = sorted(range(keep_first, keep_last + 1), key=lambda i: abs(i - center))
+        if self._is_spread():
+            slots_to_check = list(self._cont_pages)
+        else:
+            first, last = self.visible_page_range()
+            keep_first = max(0, first - 1)
+            keep_last = min(len(self._cont_pages) - 1, last + 2)
+            center = (first + last) / 2.0
+            candidates = sorted(range(keep_first, keep_last + 1), key=lambda i: abs(i - center))
+            slots_to_check = [self._cont_pages[i] for i in candidates]
 
         dpr = self.devicePixelRatioF()
         token = self._token
         to_render: list[tuple[int, float]] = []
-        for n in candidates:
-            slot = self._cont_pages[n]
+        for slot in slots_to_check:
+            n = slot.page
             cap = math.sqrt(MAX_RENDER_PIXELS / max(1.0, slot.w * slot.h))
             needed = min(math.ceil(self._scale * dpr * 20) / 20, cap)
             if slot.pix.isVisible() and needed * 0.95 <= slot.pix_scale <= needed * 1.6:
-                self._cont_lru.move_to_end(n) if n in self._cont_lru else None
+                if n in self._cont_lru:
+                    self._cont_lru.move_to_end(n)
                 continue
             key = (token, n, round(needed, 2))
             with self._cont_lock:
@@ -599,24 +735,25 @@ class PageView(QGraphicsView):
     def _on_rendered(self, token: int, n: int, _scale: float, img: QImage):
         if token != self._token or img.isNull():
             return
-        if self._is_continuous():
-            if not (0 <= n < len(self._cont_pages)):
+        if self._is_multi_slot():
+            slot = self._slot_for_page(n)
+            if slot is None:
                 return
-            slot = self._cont_pages[n]
             slot.raw_img = img
-            themed = _tint_page_image(img, self._page_theme)
+            themed = _tint_page_image(img, self._page_theme, self._page_contrast)
             slot.pix.setPixmap(QPixmap.fromImage(themed))
             slot.pix.setScale(slot.w / img.width())
             slot.pix_scale = img.width() / slot.w
             slot.pix.setVisible(True)
-            self._cont_lru[n] = None
-            self._cont_lru.move_to_end(n)
-            self._evict_continuous_cache()
+            if self._is_continuous():
+                self._cont_lru[n] = None
+                self._cont_lru.move_to_end(n)
+                self._evict_continuous_cache()
             return
         if n != self._page:
             return
         self._raw_img = img
-        themed = _tint_page_image(img, self._page_theme)
+        themed = _tint_page_image(img, self._page_theme, self._page_contrast)
         self._pix.setPixmap(QPixmap.fromImage(themed))
         self._pix.setScale(self._pw / img.width())
         self._pix_scale = img.width() / self._pw
@@ -681,6 +818,9 @@ class PageView(QGraphicsView):
         )
         items[0].setRect(rect)
 
+    def set_vocab_highlights(self, rects: list[dict]):
+        self._set_layer(_Z_VOCAB, rects)
+
     def set_saved_highlights(self, rects: list[dict]):
         self._set_layer(_Z_SAVED, rects)
 
@@ -739,6 +879,9 @@ class PageView(QGraphicsView):
             return
         ox, oy = self._page_offset(h.get("page"))
         p = self.mapFromScene(QPointF((h["x0"] + h["x1"]) / 2 + ox, (h["y0"] + h["y1"]) / 2 + oy))
+        if self._reading_ruler:
+            self._ruler_y_vp = float(p.y())
+            self.viewport().update()
         vh = self.viewport().height()
         vw = self.viewport().width()
         vbar = self.verticalScrollBar()
@@ -857,7 +1000,31 @@ class PageView(QGraphicsView):
         else:
             super().mousePressEvent(event)
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._reading_ruler or self._page < 0:
+            return
+        vp = self.viewport()
+        w, h = vp.width(), vp.height()
+        band_h = self._ruler_height_vp
+        top = max(0.0, min(float(h) - band_h, self._ruler_y_vp - band_h / 2.0))
+        bottom = min(float(h), top + band_h)
+        p = QPainter(vp)
+        shade = QColor(0, 0, 0, 115)
+        if top > 0:
+            p.fillRect(QRectF(0.0, 0.0, float(w), top), shade)
+        if bottom < h:
+            p.fillRect(QRectF(0.0, bottom, float(w), float(h) - bottom), shade)
+        line_pen = QPen(QColor(C["accent"]), 1.2)
+        p.setPen(line_pen)
+        p.drawLine(0, int(top), w, int(top))
+        p.drawLine(0, int(bottom), w, int(bottom))
+        p.end()
+
     def mouseMoveEvent(self, event):
+        if self._reading_ruler:
+            self._ruler_y_vp = float(event.position().y())
+            self.viewport().update()
         if self._press is None:
             super().mouseMoveEvent(event)
             return

@@ -27,8 +27,59 @@ def mono_font(point_size: float = 10.0, bold: bool = False) -> QFont:
     return font
 
 
-def build_qss() -> str:
-    c = C
+_UI_THEME_OVERRIDES: dict[str, dict[str, str]] = {
+    "escuro": {},
+    "claro": {
+        "bg":          "#F4F4F6",
+        "canvas_bg":   "#E5E7EB",
+        "panel":       "#FFFFFF",
+        "panel_alt":   "#F8F9FA",
+        "panel_alt2":  "#FFFFFF",
+        "panel_alt3":  "#EFEFF2",
+        "select_bg":   "#E2E8F0",
+        "border":      "#DCDFE4",
+        "border_soft": "#C8CDD5",
+        "hover":       "#E8EAEE",
+        "accent":      "#C47F17",
+        "accent_hot":  "#D99226",
+        "accent_deep": "#FBF3E0",
+        "accent_text": "#9A610C",
+        "on_accent":   "#FFFFFF",
+        "text":        "#1A1D21",
+        "text_soft":   "#3F454E",
+        "text_dim":    "#666E7A",
+    },
+    "sepia": {
+        "bg":          "#EFE6D5",
+        "canvas_bg":   "#E4D7BE",
+        "panel":       "#F6EFE2",
+        "panel_alt":   "#EDE2CE",
+        "panel_alt2":  "#F8F2E7",
+        "panel_alt3":  "#E5D8C0",
+        "select_bg":   "#DFCFAF",
+        "border":      "#D6C6A8",
+        "border_soft": "#C4B18E",
+        "hover":       "#E6DAC2",
+        "accent":      "#B56E18",
+        "accent_hot":  "#C97D22",
+        "accent_deep": "#EFE0C4",
+        "accent_text": "#8B500B",
+        "on_accent":   "#FFFFFF",
+        "text":        "#2E2418",
+        "text_soft":   "#4D3F2E",
+        "text_dim":    "#75644E",
+    },
+}
+
+
+def theme_colors(theme_name: str = "escuro") -> dict[str, str]:
+    merged = dict(C)
+    merged.update(_UI_THEME_OVERRIDES.get(theme_name, {}))
+    return merged
+
+
+def build_qss(theme_name: str = "escuro") -> str:
+    c = theme_colors(theme_name)
     return f"""
 * {{
     color: {c['text']};
@@ -239,25 +290,31 @@ QMessageBox {{ background: {c['panel_alt']}; }}
 """
 
 
-def dark_palette():
-    """Paleta escura para o que o QSS não cobre (caixas de mensagem, menus
-    nativos, seleção de texto). Combina com o Fusion, que respeita paletas."""
+def app_palette(theme_name: str = "escuro"):
+    """Paleta Qt para o tema escolhido ('escuro', 'claro' ou 'sepia')."""
     from PySide6.QtGui import QColor, QPalette
+
+    c = theme_colors(theme_name)
     p = QPalette()
     roles = {
-        QPalette.ColorRole.Window: C["bg"],
-        QPalette.ColorRole.WindowText: C["text"],
-        QPalette.ColorRole.Base: C["panel_alt"],
-        QPalette.ColorRole.AlternateBase: C["panel"],
-        QPalette.ColorRole.Text: C["text"],
-        QPalette.ColorRole.Button: C["border"],
-        QPalette.ColorRole.ButtonText: C["text"],
-        QPalette.ColorRole.ToolTipBase: C["panel_alt3"],
-        QPalette.ColorRole.ToolTipText: C["text"],
-        QPalette.ColorRole.Highlight: C["accent"],
-        QPalette.ColorRole.HighlightedText: C["on_accent"],
-        QPalette.ColorRole.PlaceholderText: C["text_dim"],
+        QPalette.ColorRole.Window: c["bg"],
+        QPalette.ColorRole.WindowText: c["text"],
+        QPalette.ColorRole.Base: c["panel_alt"],
+        QPalette.ColorRole.AlternateBase: c["panel"],
+        QPalette.ColorRole.Text: c["text"],
+        QPalette.ColorRole.Button: c["border"],
+        QPalette.ColorRole.ButtonText: c["text"],
+        QPalette.ColorRole.ToolTipBase: c["panel_alt3"],
+        QPalette.ColorRole.ToolTipText: c["text"],
+        QPalette.ColorRole.Highlight: c["accent"],
+        QPalette.ColorRole.HighlightedText: c["on_accent"],
+        QPalette.ColorRole.PlaceholderText: c["text_dim"],
     }
     for role, color in roles.items():
         p.setColor(role, QColor(color))
     return p
+
+
+def dark_palette():
+    """Paleta escura (compatibilidade retroativa)."""
+    return app_palette("escuro")

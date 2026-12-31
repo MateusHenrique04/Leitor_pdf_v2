@@ -101,6 +101,25 @@ class HighlightsMixin:
         h = self._highlight_at(x, y, pg)
         if h:
             self._open_highlight_menu(h, x, y, QCursor.pos(), pg)
+            return
+        if not self.renderer:
+            return
+        global_pos = QCursor.pos()
+        word = self.renderer.word_at(pg, x, y)
+        menu = QMenu(self)
+        menu.addAction("▶ Ler a partir daqui").triggered.connect(
+            lambda: self._read_from_point(pg, x, y)
+        )
+        if word:
+            menu.addSeparator()
+            menu.addAction(f'Ver definição de "{word}"').triggered.connect(
+                lambda: self._on_word_click(x, y, global_pos, pg)
+            )
+            menu.addAction(f'Corrigir pronúncia de "{word}"…').triggered.connect(
+                lambda: self._tools.open_pronunciation(word)
+            )
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(global_pos)
 
     def _highlight_text(self, page: int, h: dict) -> str:
         if h.get("text"):
@@ -125,6 +144,9 @@ class HighlightsMixin:
         note = h.get("note", "")
         menu.addAction("Editar nota…" if note else "Adicionar nota…").triggered.connect(
             lambda: self._edit_note(path, page, hid, note))
+        tags = h.get("tags") or []
+        menu.addAction("Editar tags…" if tags else "Adicionar tags…").triggered.connect(
+            lambda: self._edit_tags(path, page, hid, tags))
         menu.addAction("Ver definição").triggered.connect(
             lambda: self._on_word_click(x, y, global_pos, pg))
         menu.addAction("Traduzir trecho").triggered.connect(
@@ -152,14 +174,23 @@ class HighlightsMixin:
         if ok:
             self._update_highlight(path, page, hid, note=new.strip())
 
+    def _edit_tags(self, path: str, page: int, hid: str, tags: list[str]):
+        current = ", ".join(tags)
+        new, ok = QInputDialog.getText(
+            self, "Tags do grifo", "Tags separadas por vírgula (ex.: resumo, prova):", text=current
+        )
+        if ok:
+            self._update_highlight(path, page, hid, tags=new)
+
     def _remove_highlight(self, path: str, page: int, hid: str):
         if not ask_yes_no(self, "Remover grifo", "Remover este grifo?"):
             return
-        highlights.delete(path, page, hid)
-        if not highlights.save_to_disk():
-            QMessageBox.critical(self, "Erro", "A remoção não pôde ser salva.")
-        else:
-            self.transport.show_status("Grifo removido. Ctrl+Z desfaz", False)
+        try:
+            highlights.delete(path, page, hid)
+        except OSError as e:
+            QMessageBox.critical(self, "Erro", f"A remoção não pôde ser salva.\n{e}")
+            return
+        self.transport.show_status("Grifo removido. Ctrl+Z desfaz", False)
         self._refresh_saved_highlights()
 
     def _refresh_highlight_list(self):
@@ -172,9 +203,11 @@ class HighlightsMixin:
             for p in pages:
                 for h in sorted(book.get(p, []), key=lambda h: (h["y0"], h["x0"])):
                     text, note = self._highlight_text(int(p), h), h.get("note", "")
-                    if not term or highlights.matches(term, text, note):
+                    tags_str = " ".join(f"#{t}" for t in (h.get("tags") or []))
+                    display_note = f"{note}  {tags_str}".strip() if tags_str else note
+                    if not term or highlights.matches(term, text, note, tags_str):
                         items.append((int(p), h["id"],
-                                      h.get("color", DEFAULT_HIGHLIGHT_COLOR), text, note))
+                                      h.get("color", DEFAULT_HIGHLIGHT_COLOR), text, display_note))
         self.hl_panel.set_highlights(items)
 
     def _go_to_highlight(self, page: int, hid: str):
@@ -191,10 +224,37 @@ class HighlightsMixin:
             self._on_page_seek(page)
         self._follow_suppressed = True
 
+    def _refresh_vocab_highlights(self):
+        """Destaca na página palavras que o usuário já salvou no vocabulário (Modo LingQ)."""
+        if not getattr(self, "_pref_highlight_vocab", False) or not self.renderer:
+            if hasattr(self.view, "set_vocab_highlights"):
+                self.view.set_vocab_highlights([])
+            return
+        import data.vocabulary as vocab
+
+        terms = vocab.saved_terms_set()
+        if not terms:
+            self.view.set_vocab_highlights([])
+            return
+        if self.view.scroll_mode == "continuo":
+            first, last = self.view.visible_page_range()
+            pages = range(max(0, first - 1), min(self.total_pages, last + 2))
+        elif self.view.scroll_mode == "dupla":
+            pages = [p for p in (self.current_page, self.current_page + 1) if 0 <= p < self.total_pages]
+        else:
+            pages = (self.current_page,)
+        rects = []
+        for p in pages:
+            for norm_word, rect in self.renderer.word_rects(p):
+                if norm_word in terms:
+                    rects.append({**rect, "page": p, "color": C["accent"], "opacity": 0.25})
+        self.view.set_vocab_highlights(rects)
+
     def _refresh_saved_highlights(self):
         """Repinta na página os grifos permanentes da página atual (ou de
         todas as páginas visíveis no modo contínuo)."""
         self._refresh_highlight_list()
+        self._refresh_vocab_highlights()
         flash = getattr(self, "_pending_flash", None)
         if flash and flash[0] == self.current_page:
             self._pending_flash = None
@@ -263,12 +323,13 @@ class HighlightsMixin:
         if not rects:
             return False
         read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
-        self._ephemeral_highlights = [
-            {**r, "color": read_color, "opacity": CHUNK_HIGHLIGHT_OPACITY}
-            for r in merge_rects_by_line(rects)
-        ]
-        self._word_highlights = []
-        self._eph_y_cursor = max(r["y1"] for r in rects)
+        with self._state_lock:
+            self._ephemeral_highlights = [
+                {**r, "color": read_color, "opacity": CHUNK_HIGHLIGHT_OPACITY}
+                for r in merge_rects_by_line(rects)
+            ]
+            self._word_highlights = []
+            self._eph_y_cursor = max(r["y1"] for r in rects)
         if self._alive:
             self.sig_follow.emit()
         return True
@@ -279,22 +340,26 @@ class HighlightsMixin:
         trecho na página por busca de texto. Roda na thread do loop de
         leitura; só escreve listas Python e avisa a UI por sinal.
         """
-        if not self.renderer or not self._current_text:
+        with self._state_lock:
+            current_text = self._current_text
+            current_page = self.current_page
+            cursor = getattr(self, "_eph_y_cursor", 0.0)
+        if not self.renderer or not current_text:
             return
 
-        self._ephemeral_highlights = []
-        self._word_highlights = []
-        cursor = getattr(self, "_eph_y_cursor", 0.0)
+        with self._state_lock:
+            self._ephemeral_highlights = []
+            self._word_highlights = []
 
         try:
-            group = self.renderer.search_text(self.current_page, self._current_text)
+            group = self.renderer.search_text(current_page, current_text)
         except Exception:
             group = []
 
         if not group:
-            for line in (ln for ln in self._current_text.split("\n") if len(ln.strip()) > 5):
+            for line in (ln for ln in current_text.split("\n") if len(ln.strip()) > 5):
                 try:
-                    group.extend(self.renderer.search_text(self.current_page, line))
+                    group.extend(self.renderer.search_text(current_page, line))
                 except Exception:
                     continue
 
@@ -321,11 +386,12 @@ class HighlightsMixin:
         else:
             best_group = max(sub_groups, key=lambda sg: min(r["y0"] for r in sg))
 
-        self._eph_y_cursor = max(r["y1"] for r in best_group)
         read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
-        self._ephemeral_highlights = [
-            {**m, "color": read_color, "opacity": 0.35} for m in best_group
-        ]
+        with self._state_lock:
+            self._eph_y_cursor = max(r["y1"] for r in best_group)
+            self._ephemeral_highlights = [
+                {**m, "color": read_color, "opacity": 0.35} for m in best_group
+            ]
         if self._alive:
             self.sig_follow.emit()
 
@@ -352,9 +418,11 @@ class HighlightsMixin:
         if not count or not ask_yes_no(
                 self, "Excluir todos", f"Excluir {count} grifo(s) deste livro?"):
             return
-        highlights.clear_book(self.current_path)
-        if not highlights.save_to_disk():
-            QMessageBox.critical(self, "Erro", "A exclusão não pôde ser salva.")
+        try:
+            highlights.clear_book(self.current_path)
+        except OSError as e:
+            QMessageBox.critical(self, "Erro", f"A exclusão não pôde ser salva.\n{e}")
+            return
         self._refresh_saved_highlights()
 
     def _export_highlights(self):
@@ -369,9 +437,9 @@ class HighlightsMixin:
             return
 
         book_name = os.path.splitext(os.path.basename(self.current_path))[0]
-        dest, _filter = QFileDialog.getSaveFileName(
+        dest, sel_filter = QFileDialog.getSaveFileName(
             self, "Salvar grifos como…", f"grifos_{book_name}.md",
-            "Markdown (*.md);;JSON (*.json);;CSV (*.csv);;Texto (*.txt);;Todos (*.*)")
+            "Markdown (*.md);;Obsidian Markdown (*.md);;JSON (*.json);;CSV (*.csv);;Texto (*.txt);;Todos (*.*)")
         if not dest:
             return
 
@@ -383,6 +451,10 @@ class HighlightsMixin:
             content = highlights.to_json(book_name, items, names)
         elif ext == ".csv":
             content = highlights.to_csv(book_name, items, names)
+        elif "Obsidian" in sel_filter:
+            content = highlights.to_obsidian_markdown(
+                book_name, items, names, toc=getattr(self, "_toc_entries", None)
+            )
         else:
             content = highlights.to_markdown(book_name, items, names)
 

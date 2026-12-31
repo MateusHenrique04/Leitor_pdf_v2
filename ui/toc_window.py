@@ -1,16 +1,21 @@
 """ui/toc_window.py — sumário (TOC) do PDF, num popup ancorado ao botão da barra superior."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHeaderView,
     QLabel,
+    QListView,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
+    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from config import C
@@ -64,35 +69,94 @@ class TocPopup(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent, Qt.WindowType.Popup)
         self.setObjectName("popupPanel")
-        self.setFixedSize(380, 480)
+        self.setFixedSize(410, 500)
+        self._thumb_renderer = None
+        self._thumbs_loaded_for = None
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         lay.setSpacing(4)
 
-        head = QLabel("SUMÁRIO")
-        head.setObjectName("sectionLabel")
-        head.setContentsMargins(8, 6, 8, 2)
-        lay.addWidget(head)
+        self._tabs = QTabWidget()
+
+        # Aba 1: Sumário
+        toc_tab = QWidget()
+        tlay = QVBoxLayout(toc_tab)
+        tlay.setContentsMargins(0, 4, 0, 0)
+        tlay.setSpacing(4)
 
         self._tree = QTreeWidget()
         self._tree.setObjectName("tocTree")
         configure_toc_tree(self._tree)
         self._tree.itemClicked.connect(self._on_click)
-        lay.addWidget(self._tree, 1)
+        tlay.addWidget(self._tree, 1)
 
         self._empty = QLabel("Nenhum livro aberto.")
         self._empty.setObjectName("muted")
         self._empty.setWordWrap(True)
         self._empty.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self._empty.setContentsMargins(8, 8, 8, 0)
-        lay.addWidget(self._empty)
+        tlay.addWidget(self._empty)
         self._tree.setVisible(False)
+        self._tabs.addTab(toc_tab, "Sumário")
+
+        # Aba 2: Miniaturas de páginas (Item 17)
+        self._thumbs = QListWidget()
+        self._thumbs.setViewMode(QListView.ViewMode.IconMode)
+        self._thumbs.setResizeMode(QListView.ResizeMode.Adjust)
+        self._thumbs.setMovement(QListView.Movement.Static)
+        self._thumbs.setIconSize(QSize(96, 132))
+        self._thumbs.setGridSize(QSize(116, 162))
+        self._thumbs.setSpacing(6)
+        self._thumbs.itemClicked.connect(self._on_thumb_click)
+        self._tabs.addTab(self._thumbs, "Miniaturas")
+        self._tabs.currentChanged.connect(self._on_tab_changed)
+
+        lay.addWidget(self._tabs, 1)
 
     def _on_click(self, item: QTreeWidgetItem, _col: int):
         page = item.data(0, Qt.ItemDataRole.UserRole)
         if page:
             self.hide()
             self.page_chosen.emit(int(page))
+
+    def _on_thumb_click(self, item: QListWidgetItem):
+        page = item.data(Qt.ItemDataRole.UserRole)
+        if page:
+            self.hide()
+            self.page_chosen.emit(int(page))
+
+    def _on_tab_changed(self, idx: int):
+        if idx == 1:
+            self._populate_thumbnails()
+
+    def set_renderer(self, renderer):
+        self._thumb_renderer = renderer
+        self._thumbs_loaded_for = None
+        self._thumbs.clear()
+        if self._tabs.currentIndex() == 1:
+            self._populate_thumbnails()
+
+    def _populate_thumbnails(self):
+        r = self._thumb_renderer
+        if r is None or self._thumbs_loaded_for is r:
+            return
+        self._thumbs.clear()
+        self._thumbs_loaded_for = r
+        # Renderiza até 120 miniaturas leves (escala baixa ~0.2) para manter instantâneo
+        limit = min(r.total, 120)
+        for p in range(limit):
+            try:
+                pw, ph = r.page_size(p)
+                scale = min(96.0 / max(1.0, pw), 132.0 / max(1.0, ph))
+                w, h, raw = r.render_raw(p, max(0.08, scale))
+                img = QImage(raw, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+                ic = QIcon(QPixmap.fromImage(img))
+            except Exception:
+                ic = QIcon()
+            it = QListWidgetItem(ic, f"Pág. {p + 1}")
+            it.setData(Qt.ItemDataRole.UserRole, p + 1)
+            self._thumbs.addItem(it)
 
     def set_toc(self, toc, has_book: bool = True):
         if toc:
@@ -129,6 +193,7 @@ class TocMixin:
                 toc = []
         self._toc_entries = toc
         self.toc_popup.set_toc(toc, has_book=self.renderer is not None)
+        self.toc_popup.set_renderer(self.renderer)
         self._update_chapter_label()
         self._update_chapter_markers()
 
@@ -163,7 +228,10 @@ class TocMixin:
         self.topbar.set_chapter(self._chapter_for_page(self.current_page + 1))
 
     def _goto_page_from_toc(self, page_1based: int):
-        self.current_page = max(0, min(page_1based - 1, self.total_pages - 1))
+        target = max(0, min(page_1based - 1, self.total_pages - 1))
+        if target != self.current_page and hasattr(self, "_record_nav_jump"):
+            self._record_nav_jump()
+        self.current_page = target
         self.current_chunk_idx = 0
         self._follow_suppressed = False
         self._restart_loop()

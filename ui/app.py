@@ -22,11 +22,9 @@ Threads: a leitura (TTS), a abertura de PDF, a busca e o dicionário rodam em
 threads de fundo. Elas NUNCA tocam em widgets — só emitem os sinais `sig_*`
 abaixo, que o Qt entrega na thread da interface.
 """
-import datetime
 import logging
 import os
 import threading
-import time
 from logging.handlers import RotatingFileHandler
 
 from PySide6.QtCore import QByteArray, QEvent, Qt, QTimer, Signal
@@ -45,7 +43,6 @@ from PySide6.QtWidgets import (
 
 import data.bookmarks as bookmarks
 import data.highlights as highlights
-import data.history as hist
 import data.library as lib
 import data.prefs as prefs
 from config import (
@@ -56,6 +53,7 @@ from config import (
     DEFAULT_READING_HIGHLIGHT_MODE,
     DEFAULT_SCROLL_MODE,
     DEFAULT_SPEED,
+    DEFAULT_UI_THEME,
     DEFAULT_VOICE,
     DEFAULT_VOLUME,
     FIT_MODES,
@@ -66,11 +64,14 @@ from config import (
     SCROLL_MODES,
     SPEEDS,
     SUPPORTED_FILE_FILTER,
+    UI_THEMES,
     VOICES,
 )
 from core import tts_cache
+from core.ambient import AmbientPlayer
 from core.duration import BookTimeline
 from core.generation import GenerationGuard
+from core.nav_history import NavHistory
 from core.offline_audio import (
     delete_book_offline_audio,
     has_offline_book,
@@ -88,6 +89,7 @@ from ui.offline_controller import OfflineController
 from ui.page_view import PageView
 from ui.reading import ReadingMixin
 from ui.search import SearchBar, SearchMixin
+from ui.session_controller import SessionController
 from ui.sync_mixin import SyncMixin
 from ui.toc_window import TocMixin, TocPopup
 from ui.tools_controller import ToolsController
@@ -143,6 +145,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_status = Signal(str, bool)
     sig_book_opened = Signal(str, object, int)
     sig_book_failed = Signal(str, str, int)
+    sig_book_scanned = Signal(int)
     sig_dict = Signal(str, object, object)
     sig_translate = Signal(str, object, object)
     sig_lib_changed = Signal()
@@ -152,6 +155,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
     sig_playback_ended = Signal()
     sig_offline_progress = Signal(int, int, int)
     sig_offline_done = Signal(int, int, int, bool)
+    sig_ocr_done = Signal(str, str)
 
     # ──────────────────────────────────────────────────────────────
     # INIT
@@ -194,6 +198,16 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._pref_scroll_mode = scroll if scroll in SCROLL_MODES else DEFAULT_SCROLL_MODE
         theme = p.get("page_theme")
         self._pref_page_theme = theme if theme in PAGE_THEMES else DEFAULT_PAGE_THEME
+        ui_theme = p.get("ui_theme")
+        self._pref_ui_theme = ui_theme if ui_theme in UI_THEMES else DEFAULT_UI_THEME
+        self._pref_crop_margins = bool(p.get("crop_margins"))
+        self._pref_reading_ruler = bool(p.get("reading_ruler"))
+        self._pref_highlight_vocab = bool(p.get("highlight_vocab"))
+        contrast = p.get("page_contrast")
+        self._pref_page_contrast = 1.0 if contrast is None else max(0.8, min(1.6, float(contrast)))
+        self._pref_tts_skip_urls = bool(p.get("tts_skip_urls"))
+        self._pref_tts_skip_citations = bool(p.get("tts_skip_citations"))
+        self._pref_tts_skip_parens = bool(p.get("tts_skip_parens"))
         self._reading_mode = bool(p.get("reading_mode"))
         self._pref_drag_scroll = bool(p.get("drag_scroll"))
         auto_collapse = p.get("auto_collapse")
@@ -209,14 +223,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         # Token de geração do loop de leitura: só a execução mais recente
         # escreve estado e toca áudio (ver core/generation.py).
         self._read_gen = GenerationGuard()
+        self._nav_history = NavHistory()
         self._voice = VOICES[self._pref_voice_name]
         self._speed = SPEEDS[self._pref_speed_label]
-        self._session_start = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
-        self._session_secs = 0.0
-        self._session_saved_secs = 0.0
-        self._session_entry_idx: int | None = None
-        self._timer_running = False
-        self._last_tick = 0.0
 
         self._ephemeral_highlights: list[dict] = []   # fundo do trecho lido
         self._word_highlights: list[dict] = []        # palavra falada agora
@@ -238,14 +247,12 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._translate_popup = None
 
         self.player.volume = self._pref_volume
+        self._ambient = AmbientPlayer()
+        self._session = SessionController(self)
         self._offline = OfflineController(self)
         self._tools = ToolsController(self)
         self._init_search()
         self._init_focus()
-        self._sleep_end_time: float | None = None
-        self._sleep_timer = QTimer(self)
-        self._sleep_timer.setSingleShot(True)
-        self._sleep_timer.timeout.connect(self._on_sleep_timeout)
 
         # Recolhimento automático das barras (ver _schedule_auto_collapse).
         self._collapse_timer = QTimer(self)
@@ -308,12 +315,20 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.topbar.set_auto_collapse(self._pref_auto_collapse)
         self.topbar.set_drag_scroll(self._pref_drag_scroll)
         self.topbar.set_highlight_color(self._highlight_color_hex)
+        self.topbar.set_tts_filters(
+            urls=self._pref_tts_skip_urls,
+            citations=self._pref_tts_skip_citations,
+            parens=self._pref_tts_skip_parens,
+        )
         self.search_bar = SearchBar()
         self.view = PageView()
         self.view.restore(
             self._pref_zoom, self._pref_fit_mode, self._pref_page_theme,
             self._pref_scroll_mode, self._pref_drag_scroll,
         )
+        self.view.set_page_contrast(self._pref_page_contrast)
+        self.view.set_crop_margins(self._pref_crop_margins)
+        self.view.set_reading_ruler(self._pref_reading_ruler)
         self.transport = TransportBar(
             self._autoscroll_enabled,
             self._pref_voice_name,
@@ -342,7 +357,14 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
             self._pref_reading_hl_mode,
             self.view.scroll_mode,
             self,
+            ui_theme=self._pref_ui_theme,
+            crop_margins=self._pref_crop_margins,
+            reading_ruler=self._pref_reading_ruler,
+            highlight_vocab=self._pref_highlight_vocab,
+            page_contrast=self._pref_page_contrast,
         )
+        if self._pref_ui_theme != DEFAULT_UI_THEME:
+            self._apply_ui_theme(self._pref_ui_theme)
 
     def _connect(self):
         # Threads de fundo → UI
@@ -351,6 +373,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_status.connect(lambda text, err: self.transport.show_status(text, err))
         self.sig_book_opened.connect(self._on_book_opened)
         self.sig_book_failed.connect(self._on_book_open_failed)
+        self.sig_book_scanned.connect(self._on_book_scanned)
         self.sig_dict.connect(self._show_dict_popup)
         self.sig_translate.connect(self._show_translate_popup)
         self.sig_search_done.connect(self._on_search_done)
@@ -360,6 +383,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.sig_playback_ended.connect(self._on_playback_ended)
         self.sig_offline_progress.connect(self._offline.on_progress)
         self.sig_offline_done.connect(self._offline.on_done)
+        self.sig_ocr_done.connect(self._on_ocr_done)
 
         # Biblioteca (tela em grade)
         self.library_view.book_selected.connect(self._on_library_pick)
@@ -383,6 +407,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         # Popover Aa (aparência)
         ap = self.appearance_popup
         ap.page_theme_selected.connect(self._set_page_theme)
+        ap.ui_theme_selected.connect(self._set_ui_theme)
         ap.fit_mode_selected.connect(self._set_fit_mode)
         ap.scroll_mode_selected.connect(self._set_scroll_mode)
         ap.zoom_in.connect(self.view.zoom_in)
@@ -390,6 +415,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         ap.zoom_reset.connect(self._zoom_reset)
         ap.color_changed.connect(self._on_reading_color_changed)
         ap.reading_highlight_mode_changed.connect(self._on_reading_highlight_mode_changed)
+        ap.crop_margins_toggled.connect(self._on_crop_margins_toggled)
+        ap.reading_ruler_toggled.connect(self._on_reading_ruler_toggled)
+        ap.highlight_vocab_toggled.connect(self._on_highlight_vocab_toggled)
+        ap.page_contrast_changed.connect(self._on_page_contrast_changed)
 
         # Página
         self.view.zoom_changed.connect(self._on_zoom_changed)
@@ -404,6 +433,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         # Busca
         self.search_bar.text_changed.connect(self._do_search)
         self.search_bar.navigate.connect(self._search_navigate)
+        self.search_bar.result_chosen.connect(self._on_search_result_chosen)
         self.search_bar.closed.connect(self._close_search)
 
         # Transporte
@@ -435,7 +465,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         tb.offline_delete_requested.connect(self._offline.delete_book)
         tb.offline_manage_requested.connect(self._offline.manage_books)
         tb.vocab_manage_requested.connect(self._tools.open_vocabulary)
+        tb.vocab_review_requested.connect(self._tools.open_flashcards)
         tb.vocab_export_requested.connect(self._tools.export_vocabulary)
+        tb.pronunciation_requested.connect(self._tools.open_pronunciation)
+        tb.quick_import_requested.connect(self._tools.open_quick_import)
+        tb.ocr_requested.connect(self._tools.run_ocr_on_current_book)
+        tb.ambient_selected.connect(self._on_ambient_selected)
+        tb.tts_filter_toggled.connect(self._on_tts_filter_toggled)
         tb.shortcuts_requested.connect(self._tools.open_shortcuts)
         tb.bookmark_toggle_requested.connect(self._tools.toggle_bookmark)
         tb.bookmark_jump_requested.connect(self._tools.jump_to_bookmark)
@@ -476,9 +512,13 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         sc("Ctrl+O", self._open_file, reader_only=False)
         sc("Ctrl+0", self._zoom_reset)
         sc("Ctrl+Shift+F", self._open_focus_dialog)
+        sc("Ctrl+Shift+R", lambda: self._on_reading_ruler_toggled(not self._pref_reading_ruler))
+        sc("Ctrl+Shift+N", self._tools.open_quick_import, reader_only=False)
         sc("Ctrl+L", self._sync_login, reader_only=False)
         sc("Ctrl+B", self._toggle_library, reader_only=False)
         sc("Ctrl+D", self._tools.toggle_bookmark)
+        sc("Alt+Left", self._nav_back)
+        sc("Alt+Right", self._nav_forward)
         sc("F1", self._tools.open_shortcuts, reader_only=False)
         sc("Tab", self._on_tab)
         sc("Esc", self._on_escape, reader_only=False)
@@ -584,19 +624,23 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         prefs.set_value("reading_highlight_color_label", label)
         self.appearance_popup.set_color_label(label)
         # Atualiza imediatamente o trecho/palavra já pintados na tela.
-        if self._ephemeral_highlights:
-            self._ephemeral_highlights = [
-                {**r, "color": self._reading_highlight_color_hex}
-                for r in self._ephemeral_highlights
-            ]
-            if self._pref_reading_hl_mode != "palavra":
-                self.view.set_chunk_highlights(self._ephemeral_highlights)
-        if self._word_highlights:
-            self._word_highlights = [
-                {**r, "color": self._reading_highlight_color_hex}
-                for r in self._word_highlights
-            ]
-            self.view.set_word_highlights(self._word_highlights)
+        with self._state_lock:
+            if self._ephemeral_highlights:
+                self._ephemeral_highlights = [
+                    {**r, "color": self._reading_highlight_color_hex}
+                    for r in self._ephemeral_highlights
+                ]
+            eph_copy = list(self._ephemeral_highlights)
+            if self._word_highlights:
+                self._word_highlights = [
+                    {**r, "color": self._reading_highlight_color_hex}
+                    for r in self._word_highlights
+                ]
+            word_copy = list(self._word_highlights)
+        if eph_copy and self._pref_reading_hl_mode != "palavra":
+            self.view.set_chunk_highlights(eph_copy)
+        if word_copy:
+            self.view.set_word_highlights(word_copy)
 
     def _on_reading_highlight_mode_changed(self, mode: str):
         if mode not in READING_HIGHLIGHT_MODES:
@@ -688,6 +732,78 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self.view.set_page_theme(theme)
         prefs.set_value("page_theme", theme)
         self.appearance_popup.set_page_theme(theme)
+
+    def _apply_ui_theme(self, theme: str):
+        from ui.theme import app_palette, build_qss
+        qapp = QApplication.instance()
+        if qapp is not None:
+            qapp.setPalette(app_palette(theme))
+            qapp.setStyleSheet(build_qss(theme))
+
+    def _set_ui_theme(self, theme: str):
+        if theme not in UI_THEMES:
+            theme = DEFAULT_UI_THEME
+        self._pref_ui_theme = theme
+        prefs.set_value("ui_theme", theme)
+        self.appearance_popup.set_ui_theme(theme)
+        self._apply_ui_theme(theme)
+
+    def _on_crop_margins_toggled(self, on: bool):
+        self._pref_crop_margins = bool(on)
+        prefs.set_value("crop_margins", self._pref_crop_margins)
+        self.view.set_crop_margins(self._pref_crop_margins)
+        self.appearance_popup.set_crop_margins(self._pref_crop_margins)
+
+    def _on_reading_ruler_toggled(self, on: bool):
+        self._pref_reading_ruler = bool(on)
+        prefs.set_value("reading_ruler", self._pref_reading_ruler)
+        self.view.set_reading_ruler(self._pref_reading_ruler)
+        self.appearance_popup.set_reading_ruler(self._pref_reading_ruler)
+
+    def _on_highlight_vocab_toggled(self, on: bool):
+        self._pref_highlight_vocab = bool(on)
+        prefs.set_value("highlight_vocab", self._pref_highlight_vocab)
+        self.appearance_popup.set_highlight_vocab(self._pref_highlight_vocab)
+        self._refresh_vocab_highlights()
+
+    def _on_page_contrast_changed(self, contrast: float):
+        self._pref_page_contrast = max(0.8, min(1.6, round(float(contrast), 2)))
+        prefs.set_value("page_contrast", self._pref_page_contrast)
+        self.view.set_page_contrast(self._pref_page_contrast)
+
+    def _on_ambient_selected(self, kind: str):
+        ok = self._ambient.play(kind)
+        self.topbar.set_ambient_kind(self._ambient.current_kind)
+        if kind == "off":
+            self.transport.show_status("Som ambiente desligado.", False)
+        elif ok:
+            from core.ambient import AMBIENT_SOUNDS
+            self.transport.show_status(f"Som ambiente: {AMBIENT_SOUNDS.get(kind, kind)}", False)
+        else:
+            self.transport.show_status("Dispositivo de áudio indisponível para som ambiente.", True)
+
+    def _on_tts_filter_toggled(self, key: str, on: bool):
+        mapping = {
+            "urls": ("_pref_tts_skip_urls", "tts_skip_urls"),
+            "citations": ("_pref_tts_skip_citations", "tts_skip_citations"),
+            "parens": ("_pref_tts_skip_parens", "tts_skip_parens"),
+        }
+        entry = mapping.get(key)
+        if entry is None:
+            return
+        attr, pref_key = entry
+        setattr(self, attr, bool(on))
+        prefs.set_value(pref_key, bool(on))
+
+    def _on_ocr_done(self, out_path: str, error_msg: str):
+        if error_msg:
+            QMessageBox.critical(self, "Erro no OCR", error_msg)
+            return
+        if out_path and os.path.isfile(out_path):
+            lib.add(out_path)
+            self._load_book(out_path)
+            self._refresh_lib()
+            self.transport.show_status("✓ OCR concluído — cópia pesquisável aberta.", False)
 
     def _toggle_fit(self):
         cur = self.view.fit_mode if self.view.fit_mode in FIT_MODES else DEFAULT_FIT_MODE
@@ -791,8 +907,9 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         if not self.renderer or not (0 <= n < self.total_pages) or n != self.current_page:
             return
         self._scroll_loop_dirty = False
-        self._ephemeral_highlights = []
-        self._word_highlights = []
+        with self._state_lock:
+            self._ephemeral_highlights = []
+            self._word_highlights = []
         if self.current_path:
             lib.save_position(self.current_path, n, self.current_chunk_idx)
             self._sync_push_soon()
@@ -806,40 +923,63 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._refresh_search_layer()
 
     # ──────────────────────────────────────────────────────────────
-    # CRONÔMETRO
+    # CRONÔMETRO / SESSÃO (delegado a SessionController)
     # ──────────────────────────────────────────────────────────────
 
+    @property
+    def _timer_running(self) -> bool:
+        return self._session.running
+
+    @_timer_running.setter
+    def _timer_running(self, value: bool) -> None:
+        if value:
+            self._session.start()
+        else:
+            self._session.pause()
+
+    @property
+    def _last_tick(self) -> float:
+        return self._session.last_tick
+
+    @_last_tick.setter
+    def _last_tick(self, value: float) -> None:
+        self._session.last_tick = value
+
     def _tick_timer(self):
-        if self._timer_running:
-            now = time.time()
-            self._session_secs += now - self._last_tick
-            self._last_tick = now
-        if self._sleep_end_time is not None:
-            rem_min = max(1, int((self._sleep_end_time - time.time() + 59) // 60))
-            self.topbar.set_sleep_remaining(rem_min)
-        m, s = divmod(int(self._session_secs), 60)
-        h, m = divmod(m, 60)
-        self.transport.set_session_text(f"sessão  {h:02d}:{m:02d}:{s:02d}")
+        self.transport.set_session_text(self._session.tick())
         self._refresh_timeline()
 
     def _set_sleep_timer(self, minutes: int):
-        if minutes <= 0:
-            self._sleep_timer.stop()
-            self._sleep_end_time = None
-            self.topbar.set_sleep_remaining(0)
-            self.transport.show_status("Temporizador de sono desligado.", False)
-            return
-        self._sleep_end_time = time.time() + minutes * 60
-        self._sleep_timer.start(minutes * 60 * 1000)
-        self.topbar.set_sleep_remaining(minutes)
-        self.transport.show_status(f"Temporizador de sono: pausa em {minutes} min.", False)
+        self._session.set_sleep_timer(minutes)
 
-    def _on_sleep_timeout(self):
-        self._sleep_end_time = None
-        self.topbar.set_sleep_remaining(0)
-        if not self.player.is_paused:
-            self._toggle_play()
-        self.transport.show_status("Temporizador de sono concluído — leitura pausada.", False)
+    def _record_nav_jump(self):
+        """Salva a posição atual no histórico antes de um salto de página."""
+        if self.renderer is not None:
+            self._nav_history.record(self.current_page, self.current_chunk_idx)
+
+    def _nav_back(self):
+        if not self.renderer:
+            return
+        target = self._nav_history.back(self.current_page, self.current_chunk_idx)
+        if target is None:
+            return
+        page, chunk = target
+        self.current_page = max(0, min(page, self.total_pages - 1))
+        self.current_chunk_idx = max(0, chunk)
+        self._follow_suppressed = False
+        self._restart_loop()
+
+    def _nav_forward(self):
+        if not self.renderer:
+            return
+        target = self._nav_history.forward(self.current_page, self.current_chunk_idx)
+        if target is None:
+            return
+        page, chunk = target
+        self.current_page = max(0, min(page, self.total_pages - 1))
+        self.current_chunk_idx = max(0, chunk)
+        self._follow_suppressed = False
+        self._restart_loop()
 
     # ──────────────────────────────────────────────────────────────
     # BIBLIOTECA
@@ -933,9 +1073,14 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._timer_running = False
         self.transport.set_playing(False)
         if self.renderer:
-            self.renderer.close()
+            old_renderer = self.renderer
             self.renderer = None
+            old_renderer.mark_closed()
+            threading.Thread(
+                target=old_renderer.close, name="pdf-close", daemon=True
+            ).start()
         self._auto_expand()     # sem livro, não há o que focar
+        self._nav_history.clear()
         self.current_path = None
         self._timeline = None
         self._reading_pos = None
@@ -991,7 +1136,8 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _open_book_bg(self, path: str, token: int):
         try:
-            renderer = PDFRenderer(path)
+            renderer = PDFRenderer(path, lazy_scan=True)
+            renderer.preload_page_sizes()
         except PDFOpenError as e:
             log.warning("Não foi possível abrir %r: %s", path, e)
             if self._alive:
@@ -1034,12 +1180,21 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         lib.save_total(path, self.total_pages)
         self._sync_pull_on_open(path)
 
-        # Linha do tempo do audiolivro (page_lengths vem de graça da varredura
-        # que o PDFRenderer já faz ao abrir o arquivo).
+        # Linha do tempo do audiolivro (em livros grandes inicia com amostragem
+        # e refina em background via `complete_scan()` sem travar a abertura).
         self._timeline = BookTimeline(renderer.page_lengths, speed_pct=self._speed)
         self._reading_pos = None
         self._publish_position()
         self.transport.set_seek_enabled(self._timeline.total_chars > 0)
+        if not renderer.scan_complete:
+            def _start_scan():
+                if token != self._open_token or not self._alive or self.renderer is not renderer:
+                    return
+                def _finish_scan():
+                    if renderer.complete_scan() and self._alive:
+                        self.sig_book_scanned.emit(token)
+                threading.Thread(target=_finish_scan, name="pdf-full-scan", daemon=True).start()
+            QTimer.singleShot(400, _start_scan)
 
         name = os.path.basename(path)
         self.topbar.set_title(name[:50] + "…" if len(name) > 50 else name)
@@ -1054,6 +1209,15 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._show_page(self.current_page)
         self.transport.set_playing(False)
         self._start_read_loop()
+
+    def _on_book_scanned(self, token: int):
+        """Atualiza a linha do tempo quando a varredura exata em background termina."""
+        if token != self._open_token or not self._alive or self.renderer is None:
+            return
+        self._timeline = BookTimeline(self.renderer.page_lengths, speed_pct=self._speed)
+        self._publish_position()
+        self.transport.set_seek_enabled(self._timeline.total_chars > 0)
+        self._refresh_timeline()
 
     def _toggle_finished(self):
         if not self.current_path:
@@ -1073,44 +1237,10 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
 
     def _reset_session_timer(self):
         """Zera o cronômetro e inicia uma nova sessão de histórico para o próximo livro."""
-        self._session_start = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
-        self._session_secs = 0.0
-        self._session_saved_secs = 0.0
-        self._session_entry_idx = None
-        self._timer_running = False
-        self._last_tick = 0.0
+        self._session.reset()
 
     def _save_session(self):
-        if self._timer_running:
-            now = time.time()
-            self._session_secs += max(0.0, now - self._last_tick)
-            self._last_tick = now
-
-        if self.current_path:
-            with self._state_lock:
-                chunk = self.current_chunk_idx
-            lib.save_position(self.current_path, self.current_page, chunk)
-
-        if self._session_secs < 1 or not self.current_path:
-            return
-        if (
-            self._session_entry_idx is not None
-            and abs(self._session_secs - self._session_saved_secs) < 0.01
-        ):
-            return
-        m, s = divmod(int(self._session_secs), 60)
-        h, m = divmod(m, 60)
-        dur = f"{h:02d}h {m:02d}m {s:02d}s"
-        book_name = os.path.basename(self.current_path)
-        if self._session_entry_idx is not None and hist.update_session(
-            self._session_entry_idx, self._session_start, dur, self._session_secs, book_name
-        ):
-            self._session_saved_secs = self._session_secs
-        else:
-            self._session_entry_idx = hist.add_session(
-                self._session_start, dur, self._session_secs, book_name
-            )
-            self._session_saved_secs = self._session_secs
+        self._session.save()
 
     def _restore_geometry(self):
         self.resize(1300, 820)
@@ -1139,6 +1269,7 @@ class App(ReadingMixin, HighlightsMixin, SearchMixin, DictPopupMixin,
         self._save_session()
         self._sync_final_push()
         highlights.save_to_disk()
+        self._ambient.stop()
         self.player.quit()
         if self.renderer:
             self.renderer.close()

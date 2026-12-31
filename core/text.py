@@ -135,3 +135,84 @@ def build_chunks(
             chunks.append(buf)
 
     return chunks
+
+
+# ──────────────────────────────────────────────────────────────────
+# Filtros inteligentes de narração (Item 4) e "Ler a partir daqui" (Item 1)
+# ──────────────────────────────────────────────────────────────────
+
+_URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+_CITATION_RE = re.compile(r"\[\s*\d+(?:\s*[,–\-]\s*\d+)*\s*\]")
+_PARENS_RE = re.compile(r"\([^()]{1,220}\)")
+
+
+def filter_speech_text(
+    text: str,
+    *,
+    skip_urls: bool = False,
+    skip_citations: bool = False,
+    skip_parens: bool = False,
+) -> str:
+    """Remove elementos opcionais do texto antes de enviá-lo ao TTS."""
+    if not text:
+        return ""
+    out = text
+    if skip_urls:
+        out = _URL_RE.sub("", out)
+    if skip_citations:
+        out = _CITATION_RE.sub("", out)
+    if skip_parens:
+        out = _PARENS_RE.sub("", out)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
+    return out.strip()
+
+
+def find_chunk_index_for_word(
+    chunks: list[str],
+    page_words: list[tuple[str, dict]],
+    x: float,
+    y: float,
+) -> int | None:
+    """Retorna o índice do chunk em `chunks` que corresponde à palavra na
+    posição `(x, y)` (pontos PDF) em `page_words`, ou None se não localizar."""
+    if not chunks or not page_words:
+        return None
+
+    # 1) Acha a palavra clicada (ou a mais próxima na mesma região)
+    hit_idx = next(
+        (
+            i for i, (_w, r) in enumerate(page_words)
+            if r["x0"] <= x <= r["x1"] and r["y0"] <= y <= r["y1"]
+        ),
+        None,
+    )
+    if hit_idx is None:
+        # Fallback: palavra mais próxima do ponto clicado (até 24 pt)
+        def _dist(item):
+            _, r = item
+            dx = max(r["x0"] - x, 0.0, x - r["x1"])
+            dy = max(r["y0"] - y, 0.0, y - r["y1"])
+            return dy * dy + dx * dx
+
+        best_i, best_item = min(enumerate(page_words), key=lambda pair: _dist(pair[1]))
+        if _dist(best_item) > 24.0 * 24.0:
+            return None
+        hit_idx = best_i
+
+    # 2) Calcula posição em caracteres normalizados na página e casa com os chunks
+    from core.pdf_renderer import normalize_word
+
+    char_offset = sum(len(w) for w, _ in page_words[:hit_idx])
+    # Tenta casar pelo prefixo de 3 palavras a partir de hit_idx para precisão exata
+    needle = "".join(w for w, _ in page_words[hit_idx:hit_idx + 4])
+    acc = 0
+    best_by_offset = 0
+    for ci, chunk in enumerate(chunks):
+        norm_chunk = "".join(normalize_word(tok) for tok in chunk.split())
+        if needle and needle in norm_chunk and abs(acc - char_offset) <= max(200, len(norm_chunk)):
+            return ci
+        if acc <= char_offset < acc + max(1, len(norm_chunk)):
+            best_by_offset = ci
+        acc += len(norm_chunk)
+    return best_by_offset

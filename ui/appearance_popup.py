@@ -4,16 +4,19 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSlider,
     QVBoxLayout,
 )
 
 from config import (
     DEFAULT_READING_HIGHLIGHT_MODE,
     DEFAULT_SCROLL_MODE,
+    DEFAULT_UI_THEME,
     HIGHLIGHT_COLORS,
     C,
 )
@@ -50,6 +53,7 @@ def _segmented_row(options: list[tuple[str, str]]) -> tuple[QFrame, dict[str, QP
 
 class AppearancePopup(QFrame):
     page_theme_selected = Signal(str)
+    ui_theme_selected = Signal(str)
     fit_mode_selected = Signal(str)
     scroll_mode_selected = Signal(str)
     zoom_in = Signal()
@@ -57,12 +61,22 @@ class AppearancePopup(QFrame):
     zoom_reset = Signal()
     color_changed = Signal(str)   # rótulo de HIGHLIGHT_COLORS
     reading_highlight_mode_changed = Signal(str)   # "trecho_palavra" | "palavra"
+    crop_margins_toggled = Signal(bool)
+    reading_ruler_toggled = Signal(bool)
+    highlight_vocab_toggled = Signal(bool)
+    page_contrast_changed = Signal(float)
 
     def __init__(self, page_theme: str, fit_mode: str, zoom: float,
                  color_label: str,
                  reading_highlight_mode: str = DEFAULT_READING_HIGHLIGHT_MODE,
                  scroll_mode: str = DEFAULT_SCROLL_MODE,
-                 parent=None):
+                 parent=None,
+                 *,
+                 ui_theme: str = DEFAULT_UI_THEME,
+                 crop_margins: bool = False,
+                 reading_ruler: bool = False,
+                 highlight_vocab: bool = False,
+                 page_contrast: float = 1.0):
         super().__init__(parent, Qt.WindowType.Popup)
         self.setObjectName("popupPanel")
         self.setFixedWidth(286)
@@ -93,15 +107,30 @@ class AppearancePopup(QFrame):
             btn.clicked.connect(lambda _=False, k=key: self.fit_mode_selected.emit(k))
         lay.addWidget(fit_frame)
 
-        # ── Modo de rolagem ──────────────────────────────
-        lay.addWidget(_section_label("ROLAGEM"))
+        # ── Tema da interface ────────────────────────────
+        lay.addWidget(_section_label("INTERFACE"))
+        ui_frame, self._ui_theme_btns, _ = _segmented_row([
+            ("escuro", "Escuro"),
+            ("claro", "Claro"),
+            ("sepia", "Sépia"),
+        ])
+        for key, btn in self._ui_theme_btns.items():
+            btn.clicked.connect(lambda _=False, k=key: self.ui_theme_selected.emit(k))
+        lay.addWidget(ui_frame)
+
+        # ── Modo de rolagem / layout ─────────────────────
+        lay.addWidget(_section_label("LAYOUT"))
         scroll_frame, self._scroll_btns, _ = _segmented_row([
-            ("pagina", "Por página"),
+            ("pagina", "1 Pág."),
             ("continuo", "Contínua"),
+            ("dupla", "2 Págs."),
         ])
         self._scroll_btns["pagina"].setToolTip("Exibe uma página por vez")
         self._scroll_btns["continuo"].setToolTip(
             "Rolagem vertical contínua até o fim do livro"
+        )
+        self._scroll_btns["dupla"].setToolTip(
+            "Exibe duas páginas lado a lado (livro aberto)"
         )
         for key, btn in self._scroll_btns.items():
             btn.clicked.connect(
@@ -191,13 +220,78 @@ class AppearancePopup(QFrame):
             )
         lay.addWidget(hl_mode_frame)
 
+        # ── Contraste da página e recursos de leitura ────
+        lay.addWidget(_section_label("CONFORTO & ESTUDO"))
+        ct_row = QHBoxLayout()
+        ct_row.setSpacing(6)
+        ct_lbl = QLabel("Contraste")
+        ct_lbl.setObjectName("muted")
+        self._contrast_slider = QSlider(Qt.Orientation.Horizontal)
+        self._contrast_slider.setRange(80, 160)
+        self._contrast_slider.setValue(int(round(page_contrast * 100)))
+        self._contrast_val = QLabel(f"{int(round(page_contrast * 100))}%")
+        self._contrast_val.setObjectName("muted")
+        self._contrast_val.setFixedWidth(36)
+        self._contrast_slider.valueChanged.connect(self._on_contrast_changed)
+        ct_row.addWidget(ct_lbl)
+        ct_row.addWidget(self._contrast_slider, 1)
+        ct_row.addWidget(self._contrast_val)
+        lay.addLayout(ct_row)
+
+        self._crop_cb = QCheckBox("Recortar margens vazias")
+        self._crop_cb.setChecked(crop_margins)
+        self._crop_cb.toggled.connect(self.crop_margins_toggled)
+        lay.addWidget(self._crop_cb)
+
+        self._ruler_cb = QCheckBox("Régua de foco (Ctrl+Shift+R)")
+        self._ruler_cb.setChecked(reading_ruler)
+        self._ruler_cb.toggled.connect(self.reading_ruler_toggled)
+        lay.addWidget(self._ruler_cb)
+
+        self._vocab_hl_cb = QCheckBox("Destacar vocabulário salvo")
+        self._vocab_hl_cb.setChecked(highlight_vocab)
+        self._vocab_hl_cb.toggled.connect(self.highlight_vocab_toggled)
+        lay.addWidget(self._vocab_hl_cb)
+
         # Estado inicial
         self.set_page_theme(page_theme)
+        self.set_ui_theme(ui_theme)
         self.set_fit_mode(fit_mode)
         self.set_scroll_mode(scroll_mode)
         self.set_zoom_text(zoom)
         self.set_color_label(color_label)
         self.set_reading_highlight_mode(reading_highlight_mode)
+
+    def _on_contrast_changed(self, raw: int):
+        self._contrast_val.setText(f"{raw}%")
+        self.page_contrast_changed.emit(raw / 100.0)
+
+    def set_ui_theme(self, theme: str):
+        btn = self._ui_theme_btns.get(theme)
+        if btn is not None:
+            btn.setChecked(True)
+
+    def set_crop_margins(self, on: bool):
+        self._crop_cb.blockSignals(True)
+        self._crop_cb.setChecked(bool(on))
+        self._crop_cb.blockSignals(False)
+
+    def set_reading_ruler(self, on: bool):
+        self._ruler_cb.blockSignals(True)
+        self._ruler_cb.setChecked(bool(on))
+        self._ruler_cb.blockSignals(False)
+
+    def set_highlight_vocab(self, on: bool):
+        self._vocab_hl_cb.blockSignals(True)
+        self._vocab_hl_cb.setChecked(bool(on))
+        self._vocab_hl_cb.blockSignals(False)
+
+    def set_page_contrast(self, contrast: float):
+        val = max(80, min(160, int(round(contrast * 100))))
+        self._contrast_slider.blockSignals(True)
+        self._contrast_slider.setValue(val)
+        self._contrast_val.setText(f"{val}%")
+        self._contrast_slider.blockSignals(False)
 
     # — API ——————————————————————————————————————————————
     def popup_below(self, anchor):

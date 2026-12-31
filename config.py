@@ -101,6 +101,8 @@ HIGHLIGHTS_FILE = BASE / "highlights.json"
 PREFS_FILE      = BASE / "prefs.json"
 VOCABULARY_FILE = BASE / "vocabulary.json"
 BOOKMARKS_FILE  = BASE / "bookmarks.json"
+PRONUNCIATION_FILE = BASE / "pronunciation.json"
+IMPORTED_DIR    = BASE / "imported"
 GEOMETRY_FILE   = BASE / ".window_geometry"
 TEMP_DIR        = BASE / ".tmp_audio"
 COVERS_DIR      = BASE / ".covers"      # capas em cache da tela de biblioteca
@@ -204,12 +206,15 @@ assert DEFAULT_VOICE in VOICES, "DEFAULT_VOICE precisa existir em VOICES"
 
 # Velocidade: label → % para edge-tts
 SPEEDS = {
-    "0.5×": -50,
+    "0.5×":  -50,
     "0.75×": -25,
-    "1×":     0,
-    "1.25×": 25,
-    "1.5×":  50,
-    "2×":   100,
+    "1×":      0,
+    "1.25×":  25,
+    "1.5×":   50,
+    "2×":    100,
+    "2.25×": 125,
+    "2.5×":  150,
+    "3×":    200,
 }
 DEFAULT_SPEED = "1×"
 assert DEFAULT_SPEED in SPEEDS, "DEFAULT_SPEED precisa existir em SPEEDS"
@@ -259,14 +264,16 @@ FIT_MODES = ("coluna", "largura", "pagina")
 DEFAULT_FIT_MODE = "coluna"
 
 # Modos de navegação / rolagem das páginas.
-SCROLL_MODES = ("pagina", "continuo")
+SCROLL_MODES = ("pagina", "continuo", "dupla")
 DEFAULT_SCROLL_MODE = "pagina"
 # Espaço vertical (em pontos PDF) entre páginas no modo contínuo.
 PAGE_GAP_PT = 16
 
-# Temas visuais da folha do PDF (independentes do tema escuro da UI).
+# Temas visuais da folha do PDF e da interface.
 PAGE_THEMES = ("original", "sepia", "escuro")
 DEFAULT_PAGE_THEME = "original"
+UI_THEMES = ("escuro", "claro", "sepia")
+DEFAULT_UI_THEME = "escuro"
 # Teto de pixels de uma página renderizada (zoom máximo): acima disso o
 # texto fica levemente suave em vez de gastar centenas de MB de RAM.
 MAX_RENDER_PIXELS = 24_000_000

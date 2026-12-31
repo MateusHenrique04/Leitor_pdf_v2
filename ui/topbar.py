@@ -91,7 +91,13 @@ class TopBar(QFrame):
     offline_delete_requested = Signal()
     offline_manage_requested = Signal()
     vocab_manage_requested = Signal()
+    vocab_review_requested = Signal()
     vocab_export_requested = Signal()
+    pronunciation_requested = Signal()
+    quick_import_requested = Signal()
+    ocr_requested = Signal()
+    ambient_selected = Signal(str)       # "off" | "chuva" | "marrom" | "lareira"
+    tts_filter_toggled = Signal(str, bool)  # ("urls"|"citations"|"parens", on)
     shortcuts_requested = Signal()
     bookmark_toggle_requested = Signal()
     bookmark_jump_requested = Signal(int)  # página base 0
@@ -107,6 +113,8 @@ class TopBar(QFrame):
         self._offline_active = False
         self._offline_has_book = False
         self._bookmarked_pages: list[int] = []
+        self._ambient_kind = "off"
+        self._tts_filters = {"urls": False, "citations": False, "parens": False}
 
         outer = QHBoxLayout(self)
         outer.setContentsMargins(10, 4, 10, 4)
@@ -123,7 +131,8 @@ class TopBar(QFrame):
         ll.addWidget(_vsep())
         self._title = ElidedLabel("Nenhum livro aberto")
         self._title.setObjectName("bookTitle")
-        ll.addWidget(self._title, 0)
+        self._title.setMinimumWidth(90)
+        ll.addWidget(self._title, 1)
         self._chapter = ElidedLabel("")
         self._chapter.setObjectName("muted")
         self._chapter.hide()
@@ -279,7 +288,41 @@ class TopBar(QFrame):
             )
 
         menu.addSeparator()
-        menu.addAction("Estatísticas de leitura…").triggered.connect(self.stats_clicked)
+        menu.addAction("Estatísticas e metas…").triggered.connect(self.stats_clicked)
+        menu.addAction("Leitura rápida (Colar texto / URL)…  (Ctrl+Shift+N)").triggered.connect(
+            self.quick_import_requested
+        )
+        act_ocr = menu.addAction("Reconhecer texto (OCR) neste PDF…")
+        act_ocr.setEnabled(self._book_open)
+        act_ocr.triggered.connect(self.ocr_requested)
+
+        # Áudio & TTS avançado
+        tts_menu = menu.addMenu("Áudio e narração")
+        tts_menu.addAction("Pronúncias personalizadas…").triggered.connect(
+            self.pronunciation_requested
+        )
+        tts_menu.addSeparator()
+        for fkey, flabel in (
+            ("urls", "Pular URLs (https://…)"),
+            ("citations", "Pular citações numéricas [1]"),
+            ("parens", "Pular notas entre parênteses"),
+        ):
+            fa = tts_menu.addAction(flabel)
+            fa.setCheckable(True)
+            fa.setChecked(self._tts_filters.get(fkey, False))
+            fa.triggered.connect(
+                lambda checked=False, k=fkey: self._on_tts_filter(k, checked)
+            )
+
+        amb_menu = menu.addMenu("Som ambiente")
+        from core.ambient import AMBIENT_SOUNDS
+        for ak, alabel in AMBIENT_SOUNDS.items():
+            aa = amb_menu.addAction(alabel)
+            aa.setCheckable(True)
+            aa.setChecked(self._ambient_kind == ak)
+            aa.triggered.connect(lambda _=False, k=ak: self._on_ambient(k))
+
+        menu.addSeparator()
         if self._offline_active:
             menu.addAction("Cancelar download offline").triggered.connect(
                 self.offline_cancel_requested
@@ -297,6 +340,9 @@ class TopBar(QFrame):
         )
         menu.addAction("Vocabulário salvo…").triggered.connect(
             self.vocab_manage_requested
+        )
+        menu.addAction("Revisar vocabulário (Flashcards)…").triggered.connect(
+            self.vocab_review_requested
         )
         menu.addAction("Exportar vocabulário (Anki)…").triggered.connect(
             self.vocab_export_requested
@@ -321,6 +367,20 @@ class TopBar(QFrame):
     def _on_auto_collapse(self, on: bool):
         self._auto_collapse = on
         self.auto_collapse_toggled.emit(on)
+
+    def _on_ambient(self, kind: str):
+        self._ambient_kind = kind
+        self.ambient_selected.emit(kind)
+
+    def _on_tts_filter(self, key: str, on: bool):
+        self._tts_filters[key] = bool(on)
+        self.tts_filter_toggled.emit(key, bool(on))
+
+    def set_ambient_kind(self, kind: str):
+        self._ambient_kind = kind
+
+    def set_tts_filters(self, *, urls: bool, citations: bool, parens: bool):
+        self._tts_filters = {"urls": bool(urls), "citations": bool(citations), "parens": bool(parens)}
 
     def _on_mark_toggled(self, on: bool):
         self.mark_button.setIcon(icon("pencil", C["accent_text"] if on else C["text_soft"]))

@@ -41,8 +41,31 @@ def paper_color(theme: str) -> QColor:
     return QColor("#FFFFFF")
 
 
-def tint_page_image(img: QImage, theme: str) -> QImage:
-    """Devolve uma cópia da imagem ajustada ao tema da página."""
+def _apply_contrast_rgb(img: QImage, contrast: float) -> QImage:
+    """Ajusta o contraste (0.8..1.6) via LUT em C — útil para PDFs escaneados claros."""
+    factor = max(0.8, min(1.6, float(contrast)))
+    if abs(factor - 1.0) < 0.02:
+        return img
+    lut = bytes(
+        max(0, min(255, int(round((v - 128) * factor + 128)))) for v in range(256)
+    )
+    rgb = img.convertToFormat(QImage.Format.Format_RGB888)
+    w, h, bpl = rgb.width(), rgb.height(), rgb.bytesPerLine()
+    raw = bytes(rgb.constBits())
+    if bpl == w * 3:
+        mapped = raw.translate(lut)
+        return QImage(mapped, w, h, w * 3, QImage.Format.Format_RGB888).copy()
+    out = QImage(w, h, QImage.Format.Format_RGB888)
+    for y in range(h):
+        row = raw[y * bpl:y * bpl + w * 3].translate(lut)
+        out_ptr = out.scanLine(y)
+        out_ptr[:w * 3] = row
+    return out
+
+
+def tint_page_image(img: QImage, theme: str, contrast: float = 1.0) -> QImage:
+    """Devolve uma cópia da imagem ajustada ao tema e contraste da página."""
+    img = _apply_contrast_rgb(img, contrast)
     if theme == "sepia":
         out = img.convertToFormat(QImage.Format.Format_RGB32)
         p = QPainter(out)

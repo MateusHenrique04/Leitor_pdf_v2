@@ -23,9 +23,10 @@ from ui.widgets import ask_yes_no
 class VocabularyDialog(QDialog):
     """Gerenciador visual das palavras e trechos salvos em `vocabulary.json`."""
 
-    def __init__(self, parent=None, on_export=None):
+    def __init__(self, parent=None, on_export=None, on_review=None):
         super().__init__(parent)
         self._on_export = on_export
+        self._on_review = on_review
         self.setWindowTitle("Vocabulário salvo")
         self.setMinimumSize(540, 440)
 
@@ -62,8 +63,12 @@ class VocabularyDialog(QDialog):
         self._btn_clear.setObjectName("ghost")
         self._btn_clear.clicked.connect(self._clear_all)
 
+        self._btn_review = QPushButton("Revisar (Flashcards)")
+        self._btn_review.setObjectName("primary")
+        self._btn_review.clicked.connect(self._review_clicked)
+
         self._btn_export = QPushButton("Exportar Anki…")
-        self._btn_export.setObjectName("primary")
+        self._btn_export.setObjectName("ghost")
         self._btn_export.clicked.connect(self._export_clicked)
 
         btn_close = QPushButton("Fechar")
@@ -72,6 +77,7 @@ class VocabularyDialog(QDialog):
         btns.addWidget(self._btn_remove)
         btns.addWidget(self._btn_clear)
         btns.addStretch(1)
+        btns.addWidget(self._btn_review)
         btns.addWidget(self._btn_export)
         btns.addWidget(btn_close)
         lay.addLayout(btns)
@@ -104,6 +110,7 @@ class VocabularyDialog(QDialog):
         else:
             self._count_lbl.setText(f"({total} item" + ("" if total == 1 else "ns") + ")")
         self._btn_clear.setEnabled(total > 0)
+        self._btn_review.setEnabled(total > 0)
         self._btn_export.setEnabled(total > 0)
         self._sync_buttons()
 
@@ -124,6 +131,11 @@ class VocabularyDialog(QDialog):
             return
         if ask_yes_no(self, "Limpar vocabulário", "Remover todas as palavras salvas?"):
             vocab.clear()
+            self._refresh()
+
+    def _review_clicked(self):
+        if callable(self._on_review):
+            self._on_review()
             self._refresh()
 
     def _export_clicked(self):

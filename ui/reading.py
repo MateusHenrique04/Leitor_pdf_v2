@@ -7,16 +7,18 @@ a thread de leitura não chama mais `self.after(0, ...)`, ela emite sinais Qt
 (sig_*), que o Qt entrega na thread da UI.
 """
 import asyncio
+import contextlib
 import logging
 import threading
 import time
 
 import data.library as lib
 import data.prefs as prefs
+import data.pronunciation as pron
 from config import WORD_HIGHLIGHT_OPACITY, C
 from core import dictionary as dic
 from core.duration import format_hms
-from core.text import build_chunks
+from core.text import build_chunks, filter_speech_text, find_chunk_index_for_word
 from core.tts import speak, speak_local_fallback, speech_end
 
 log = logging.getLogger(__name__)
@@ -109,6 +111,8 @@ class ReadingMixin:
                 self._refresh_timeline()
                 return
 
+        if target_page != self.current_page and hasattr(self, "_record_nav_jump"):
+            self._record_nav_jump()
         self.current_page = target_page
         chunks = self._get_current_chunks()
         indice = int(fracao_na_pagina * len(chunks)) if chunks else 0
@@ -120,6 +124,36 @@ class ReadingMixin:
     # ──────────────────────────────────────────────────────────────
     # Loop de leitura
     # ──────────────────────────────────────────────────────────────
+
+    def _prepare_tts_text(self, chunk: str) -> str:
+        """Aplica filtros inteligentes de leitura (URLs/citações/parênteses) e
+        dicionário de pronúncias personalizadas antes de enviar ao TTS."""
+        filtered = filter_speech_text(
+            chunk,
+            skip_urls=getattr(self, "_pref_tts_skip_urls", False),
+            skip_citations=getattr(self, "_pref_tts_skip_citations", False),
+            skip_parens=getattr(self, "_pref_tts_skip_parens", False),
+        )
+        return pron.apply_rules(filtered or chunk)
+
+    def _read_from_point(self, page: int, x: float, y: float):
+        """Começa a narrar diretamente a partir da frase na posição (x, y)."""
+        if not self.renderer or not (0 <= page < self.total_pages):
+            return
+        text = self.renderer.text_for_page(page)
+        chunks = build_chunks(text) if text else []
+        page_words = self.renderer.word_rects(page)
+        idx = find_chunk_index_for_word(chunks, page_words, x, y)
+        if idx is None:
+            idx = 0
+        if page != self.current_page and hasattr(self, "_record_nav_jump"):
+            self._record_nav_jump()
+        self.current_page = page
+        self.current_chunk_idx = idx
+        self._follow_suppressed = False
+        self._restart_loop()
+        if self.player.is_paused:
+            self._toggle_play()
 
     def _is_current_gen(self, gen: int) -> bool:
         return self._read_gen.is_current(gen)
@@ -160,8 +194,9 @@ class ReadingMixin:
             if page >= self.total_pages:
                 break
 
-            self._ephemeral_highlights = []
-            self._word_highlights = []
+            with self._state_lock:
+                self._ephemeral_highlights = []
+                self._word_highlights = []
             self.sig_show_page.emit(page)
 
             text = self.renderer.text_for_page(page)
@@ -194,7 +229,7 @@ class ReadingMixin:
             # speak() nunca lança — trata as próprias falhas e devolve
             # (b"", []) para o loop pular o trecho (ver core/tts.py).
             next_audio_task: asyncio.Task | None = asyncio.create_task(
-                speak(chunks[start_idx], self._voice, self._speed)
+                speak(self._prepare_tts_text(chunks[start_idx]), self._voice, self._speed)
             )
 
             try:
@@ -206,7 +241,7 @@ class ReadingMixin:
                         if not self._read_gen.is_current(gen):
                             break
                         self.current_chunk_idx = i
-                    self._current_text = chunks[i]
+                        self._current_text = chunks[i]
 
                     audio, timings = await next_audio_task
                     next_audio_task = None
@@ -214,14 +249,16 @@ class ReadingMixin:
                     if not self._is_current_gen(gen):
                         break
                     if not audio:
-                        audio, timings = await self._recover_tts(chunks[i], gen)
+                        audio, timings = await self._recover_tts(
+                            self._prepare_tts_text(chunks[i]), gen
+                        )
                         if not audio:      # geração trocou enquanto tentava
                             break
 
                     # Pré-gera o próximo trecho enquanto o atual toca
                     if i + 1 < len(chunks) and self._is_current_gen(gen):
                         next_audio_task = asyncio.create_task(
-                            speak(chunks[i + 1], self._voice, self._speed)
+                            speak(self._prepare_tts_text(chunks[i + 1]), self._voice, self._speed)
                         )
 
                     if not self._is_current_gen(gen):
@@ -284,10 +321,11 @@ class ReadingMixin:
                             if rects:
                                 # O fundo do trecho continua; só a palavra muda.
                                 read_color = getattr(self, "_reading_highlight_color_hex", C["info"])
-                                self._word_highlights = [
-                                    {**r, "color": read_color, "opacity": WORD_HIGHLIGHT_OPACITY}
-                                    for r in rects
-                                ]
+                                with self._state_lock:
+                                    self._word_highlights = [
+                                        {**r, "color": read_color, "opacity": WORD_HIGHLIGHT_OPACITY}
+                                        for r in rects
+                                    ]
                                 if self._alive:
                                     self.sig_follow.emit()
 
@@ -338,7 +376,7 @@ class ReadingMixin:
 
             # Último recurso offline: TTS local do sistema antes de pausar.
             local_audio, local_timings = await asyncio.to_thread(
-                speak_local_fallback, text, self._speed
+                speak_local_fallback, text, self._speed, self._voice
             )
             if local_audio:
                 self.sig_status.emit("🔊 Usando voz local offline.", False)
@@ -386,8 +424,10 @@ class ReadingMixin:
     def _follow_highlight(self):
         """Pinta o trecho e a palavra atuais e, com o auto-scroll ligado,
         mantém o texto lido à vista (rolagem suave, sem balançar)."""
-        chunk = list(self._ephemeral_highlights)
-        words = list(self._word_highlights)
+        lock = getattr(self, "_state_lock", None) or contextlib.nullcontext()
+        with lock:
+            chunk = list(self._ephemeral_highlights)
+            words = list(self._word_highlights)
         only_word = getattr(self, "_pref_reading_hl_mode", "trecho_palavra") == "palavra"
         self.view.set_chunk_highlights([] if only_word else chunk)
         self.view.set_word_highlights(words)
@@ -422,8 +462,9 @@ class ReadingMixin:
     def _next_page(self):
         if not self.renderer:
             return
+        step = 2 if getattr(self.view, "scroll_mode", "pagina") == "dupla" else 1
         if self.current_page < self.total_pages - 1:
-            self.current_page += 1
+            self.current_page = min(self.total_pages - 1, self.current_page + step)
             self.current_chunk_idx = 0
             self._follow_suppressed = False
             self._restart_loop()
@@ -431,8 +472,9 @@ class ReadingMixin:
     def _prev_page(self):
         if not self.renderer:
             return
+        step = 2 if getattr(self.view, "scroll_mode", "pagina") == "dupla" else 1
         if self.current_page > 0:
-            self.current_page -= 1
+            self.current_page = max(0, self.current_page - step)
             self.current_chunk_idx = 0
             self._follow_suppressed = False
             self._restart_loop()
@@ -478,7 +520,10 @@ class ReadingMixin:
         """O usuário soltou o slider de páginas."""
         if not self.renderer:
             return
-        self.current_page = max(0, min(page_1based - 1, self.total_pages - 1))
+        target = max(0, min(page_1based - 1, self.total_pages - 1))
+        if target != self.current_page and hasattr(self, "_record_nav_jump"):
+            self._record_nav_jump()
+        self.current_page = target
         self.current_chunk_idx = 0
         self._follow_suppressed = False
         self._restart_loop()

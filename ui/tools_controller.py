@@ -5,12 +5,19 @@ atalhos e marcadores de página, desacoplados de `ui/app.py`.
 from __future__ import annotations
 
 import datetime
+import threading
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 import data.backup as backup
 import data.bookmarks as bookmarks
+import data.library as lib
 import data.vocabulary as vocab
+from core.ocr import available_engine as ocr_engine
+from core.ocr import ocr_pdf
+from ui.flashcards_dialog import FlashcardsDialog
+from ui.pronunciation_dialog import PronunciationDialog
+from ui.quick_import_dialog import QuickImportDialog
 from ui.shortcuts_dialog import ShortcutsDialog
 from ui.stats_dialog import StatsDialog
 from ui.vocabulary_dialog import VocabularyDialog
@@ -30,7 +37,70 @@ class ToolsController:
         ShortcutsDialog(self._app).exec()
 
     def open_vocabulary(self) -> None:
-        VocabularyDialog(self._app, on_export=self.export_vocabulary).exec()
+        VocabularyDialog(
+            self._app,
+            on_export=self.export_vocabulary,
+            on_review=self.open_flashcards,
+        ).exec()
+
+    def open_flashcards(self) -> None:
+        app = self._app
+        FlashcardsDialog(app, player=app.player, voice=app._voice).exec()
+        if hasattr(app, "_refresh_vocab_highlights"):
+            app._refresh_vocab_highlights()
+
+    def open_pronunciation(self, initial_word: str = "") -> None:
+        PronunciationDialog(self._app, initial_word=initial_word).exec()
+
+    def open_quick_import(self) -> None:
+        app = self._app
+        dlg = QuickImportDialog(app)
+        if dlg.exec() and dlg.created_path:
+            lib.add(dlg.created_path)
+            app._load_book(dlg.created_path)
+            app._refresh_lib()
+
+    def run_ocr_on_current_book(self) -> None:
+        app = self._app
+        if not app.current_path:
+            return
+        if ocr_engine() is None:
+            QMessageBox.information(
+                app,
+                "OCR não instalado",
+                "Nenhum motor de OCR foi encontrado neste computador.\n\n"
+                "Para habilitar reconhecimento de texto em PDFs escaneados, instale:\n"
+                "  pip install rapidocr-onnxruntime\n"
+                "ou instale o Tesseract OCR + pip install pytesseract.",
+            )
+            return
+        if not ask_yes_no(
+            app,
+            "Reconhecer texto (OCR)",
+            "Gerar uma cópia pesquisável deste PDF usando OCR?\n\n"
+            "O arquivo original não será alterado; a nova cópia (*_ocr.pdf) será "
+            "aberta automaticamente ao concluir.",
+        ):
+            return
+        src = app.current_path
+        app.transport.show_status("🔍 Executando OCR em segundo plano…", False)
+
+        def _worker():
+            try:
+                out = ocr_pdf(
+                    src,
+                    on_progress=lambda cur, tot: (
+                        app.sig_status.emit(f"🔍 OCR: página {cur}/{tot}…", False)
+                        if app._alive else None
+                    ),
+                )
+                if app._alive:
+                    app.sig_ocr_done.emit(str(out), "")
+            except Exception as e:
+                if app._alive:
+                    app.sig_ocr_done.emit("", str(e))
+
+        threading.Thread(target=_worker, name="pdf-ocr", daemon=True).start()
 
     def export_vocabulary(self) -> None:
         app = self._app
@@ -111,7 +181,6 @@ class ToolsController:
                 app, "Erro ao restaurar", f"Backup inválido ou corrompido:\n{e}"
             )
             return
-        bookmarks.reload()
         app._refresh_lib()
         app._show_library()
         QMessageBox.information(
@@ -144,6 +213,8 @@ class ToolsController:
         if not app.renderer:
             return
         target = max(0, min(int(page), app.total_pages - 1))
+        if target != app.current_page and hasattr(app, "_record_nav_jump"):
+            app._record_nav_jump()
         app.current_page = target
         app.current_chunk_idx = 0
         app._follow_suppressed = False

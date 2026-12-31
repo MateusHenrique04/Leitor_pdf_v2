@@ -140,6 +140,50 @@ def clear() -> bool:
         return _save([])
 
 
+def lookup_term(term: str) -> dict | None:
+    """Retorna a entrada salva para `term` (case-insensitive) ou None."""
+    key = (term or "").strip().lower()
+    if not key:
+        return None
+    with _lock:
+        for e in reversed(_load()):
+            if str(e.get("term", "")).strip().lower() == key:
+                return dict(e)
+    return None
+
+
+def saved_terms_set() -> set[str]:
+    """Conjunto de termos salvos normalizados em minúsculas (para destaque na página)."""
+    with _lock:
+        return {
+            str(e.get("term", "")).strip().lower()
+            for e in _load()
+            if str(e.get("term", "")).strip()
+        }
+
+
+def due_entries() -> list[dict]:
+    """Retorna cartões de vocabulário pendentes de revisão SRS hoje."""
+    from core.srs import is_due
+
+    with _lock:
+        return [dict(e) for e in _load() if is_due(e)]
+
+
+def review_entry(entry_id: str, quality: int) -> dict | None:
+    """Aplica uma avaliação SRS (0=Errei, 1=Difícil, 2=Bom, 3=Fácil) e persiste."""
+    from core.srs import schedule_review
+
+    with _lock:
+        data = [dict(e) for e in _load()]
+        for entry in data:
+            if entry.get("id") == entry_id:
+                entry.update(schedule_review(entry, quality))
+                _save(data)
+                return dict(entry)
+    return None
+
+
 def export_anki_csv(dest_path: str | Path, *, delimiter: str = "\t") -> int:
     """Exporta o vocabulário em formato importável pelo Anki.
     Colunas: Frente (`term`), Verso (`translation` + contexto), Tags (`source_lang`, `book`).
